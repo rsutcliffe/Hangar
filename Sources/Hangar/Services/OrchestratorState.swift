@@ -293,7 +293,7 @@ extension OrchestratorState {
         let restarts = (state.events ?? []).reversed().filter { $0.kind == "vm_recovered" && $0.time.map { $0 >= earliest } == true }.map { e in
             Notice(key: "orch|restart|\(e.time.map { $0.formatted(.iso8601) } ?? "")|\(e.host ?? "")",
                    title: "Warning: \(e.host.nonEmpty ?? "a host")'s VM froze and was restarted",
-                   body: "The orchestrator force-restarted it. Jobs that were running there failed.")
+                   body: "The orchestrator force-restarted it. Any job that was running there will have failed.")
         }
         return problems + restarts + kills
     }

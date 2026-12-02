@@ -2356,7 +2356,7 @@ final class OrchestratorStateTests: XCTestCase {
         s.events = [.init(time: now, kind: "vm_recovered", host: "mini", text: "VM was frozen and was force-restarted")]
         var after = Polls(state: s, startedAt: now)
         XCTAssertEqual(after.at(0), [.init(key: "orch|restart|2026-11-26T09:16:00Z|mini", title: "Warning: mini's VM froze and was restarted",
-                                           body: "The orchestrator force-restarted it. Jobs that were running there failed.")])
+                                           body: "The orchestrator force-restarted it. Any job that was running there will have failed.")])
         XCTAssertEqual(after.at(60), [])
     }
 
