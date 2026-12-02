@@ -2,6 +2,10 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.1.30 - 2026-12-02
+
+- The warning that a Mac's VM froze and was restarted no longer says that jobs failed, which it cannot know and which was wrong when nothing was running. It now says that any job that was running there will have failed.
+
 ## 0.1.29 - 2026-12-02
 
 - Orchestrator problems are now said in plain words, with how bad they are. A Mac that can run no jobs is announced as "Critical: mini cannot run jobs", with one line of why ("Its VM will not start", "The drive that holds its VM is not mounted", "Its VM cannot reach GitHub"), where before every problem was titled "Orchestrator problem" above the raw text of a start log. A critical problem is a time-sensitive notification and is said again every 30 minutes for as long as it lasts; a warning, such as a VM that does not fit beside the ones already running, is said once. The Orchestrator card shows the same plain line, with the orchestrator's own text in small type beneath it when that says more. If the orchestrator restarts a frozen VM by itself, Hangar says so once ("mini's VM froze and was restarted"). Notifications are still held during your quiet hours.
