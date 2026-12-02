@@ -29,10 +29,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
 
     /// A non-urgent notice (disk, long run, failure pattern). The caller decides when it may be shown.
     /// `key` names the thing being reported (not its wording, which can change), so the same condition is not announced again for `NotifyGate.noticeCooldown`.
-    func notifyNotice(key: String, title: String, body: String) {
-        guard allow("notice:\(key)", cooldown: NotifyGate.noticeCooldown) else { return }
+    /// A critical notice (a host that can run no jobs) is said again every `NotifyGate.criticalCooldown` and is time-sensitive.
+    func notifyNotice(key: String, title: String, body: String, critical: Bool = false) {
+        guard allow("notice:\(key)", cooldown: critical ? NotifyGate.criticalCooldown - 60 : NotifyGate.noticeCooldown) else { return }
         let c = UNMutableNotificationContent()
         c.title = title; c.body = body; c.sound = .default
+        if critical { c.interruptionLevel = .timeSensitive }
         c.threadIdentifier = "notices"
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "notice-\(abs(key.hashValue))-\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
     }

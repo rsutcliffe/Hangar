@@ -272,6 +272,7 @@ enum ThrottleRule {
 /// and with a cap so a burst of events becomes one summary instead of a flood.
 struct NotifyGate: Codable, Equatable, Sendable {
     static let noticeCooldown: TimeInterval = 6 * 3600       // disk, memory, repeat-failure and long-run notices
+    static let criticalCooldown: TimeInterval = 30 * 60      // a host that can run no jobs, for as long as that lasts
     static let outageCooldown: TimeInterval = 3600           // a runner going offline, or not coming back
     static let jobCooldown: TimeInterval = 24 * 3600         // one job's failure or stall
     static let burstWindow: TimeInterval = 600

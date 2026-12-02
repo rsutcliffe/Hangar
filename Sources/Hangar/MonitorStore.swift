@@ -424,7 +424,7 @@ final class MonitorStore {
                                             lost: orchestratorLost, startedAt: startedAt, now: now, awake: ProcessInfo.processInfo.systemUptime,
                                             maxGap: TimeInterval(max(config.pollSeconds, 60) + 120),
                                             quiet: QuietHours.isQuiet(now, config: config))
-        for n in due { notifier.notifyNotice(key: n.key, title: n.title, body: n.body) }
+        for n in due { notifier.notifyNotice(key: n.key, title: n.title, body: n.body, critical: n.critical) }
     }
 
     /// A poll reads the file when it starts and then waits on GitHub, so a read made meanwhile can be newer than what it

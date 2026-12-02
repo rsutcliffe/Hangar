@@ -2253,7 +2253,8 @@ final class OrchestratorStateTests: XCTestCase {
         var s = try XCTUnwrap(OrchestratorState.parse(Self.fixture()))
         s.events = (1...7).map { .init(time: date("2026-11-26T09:10:00Z"), kind: "idle_removed", host: "box-a", text: "event \($0)") }
         XCTAssertEqual(OrchestratorCard.sections(state: s, seen: true, otherVersion: false, now: now), [
-            .problems([.init(host: "box-a", text: "No answer over ssh", age: "16m"), .init(host: "", text: "Jobs wait and nothing runs", age: "15m")]),
+            .problems([.init(host: "box-a", text: "Cannot run jobs. Its VM cannot reach GitHub. No answer over ssh", age: "16m"),
+                       .init(host: "", text: "Jobs wait and nothing runs", age: "15m")]),
             .recommendations(["Give widgets-stack more memory"]),
             .events(inLast24h: 12, (3...7).reversed().map { .init(host: "box-a", text: "Idle runner removed: event \($0)", age: "6m") }),
             .typicalWait("Typical wait today 10s, previous 7 days 20s"),
@@ -2293,11 +2294,70 @@ final class OrchestratorStateTests: XCTestCase {
         s.problems = [.init(id: "a", host: "", class: "reach", text: ""), .init(id: "b", host: "box-a", class: "", text: "")]
         s.recommendations = [.init(text: "")]
         XCTAssertEqual(OrchestratorCard.sections(state: s, seen: true, otherVersion: false, now: now),
-                       [.problems([.init(host: "", text: "reach", age: ""), .init(host: "box-a", text: "Unnamed problem", age: "")])])
+                       [.problems([.init(host: "", text: "Cannot run jobs. Its VM cannot reach GitHub.", age: ""),
+                                   .init(host: "box-a", text: "Unnamed problem", age: "")])])
         s.events = [.init(time: now, kind: "memory_kill", host: "box-a", job: "e2e", text: "", attributed: true),
                     .init(time: now, kind: "memory_kill", host: "box-b", job: "", text: "", attributed: true)]
         XCTAssertEqual(OrchestratorState.notices(state: s, silenceConfirmed: false, startedAt: now, now: now).map(\.body),
-                       ["reach", "box-a: Unnamed problem", "box-b: A job was killed for memory", "box-a: e2e"])
+                       ["Its VM cannot reach GitHub.", "Unnamed problem", "box-b: A job was killed for memory", "box-a: e2e"])
+    }
+
+    /// The texts the orchestrator wrote on the night of 1 Dec 2026, when the Mini could run no jobs for 10 hours. Each was
+    /// shown under the title "Orchestrator problem".
+    func testProblemsAreSaidInPlainWordsWithTheirSeverity() {
+        typealias P = OrchestratorState.Problem
+        let cut = #"vm not started: colima start: exit status 1: time="2026-12-02T02:50:57Z" level=info msg="starting colima [profile=orchestrator]"\#ntime="2026-12-02T02:50:57Z" level=info msg="runtime: docker"\#ntime="#
+        let whole = cut + #""2026-12-02T02:50:57Z" level=fatal msg="errors inspecting instance: [failed to get Info from \"/x/ha.sock\": connection refused]"\#ntime="2026-12-02T02:50:57Z" level=fatal msg="error starting vm: error at 'starting': exit status 1""#
+        let headroom = "vm not started: headroom: memory: VMs would hold 15 GiB of 16 GiB, and 6 GiB must stay free for macOS; cpu: VMs would hold 12 of 10 cores, and 2 must stay free for macOS"
+        let ssh = "host cannot be reached over ssh: exit status 255: ssh: connect to host 192.168.4.24 port 22: Host is down"
+        func said(_ p: P) -> [String] { [p.title, p.plain.body] }
+
+        XCTAssertEqual(said(P(host: "mini", class: "vm", text: cut)),
+                       ["Critical: mini cannot run jobs", "Its VM will not start. vm not started: colima start: exit status 1"])
+        XCTAssertEqual(said(P(host: "mini", class: "vm", text: whole)),
+                       ["Critical: mini cannot run jobs",
+                        "Its VM will not start. vm not started: colima start: exit status 1: error starting vm: error at 'starting': exit status 1"])
+        XCTAssertEqual(said(P(host: "mini2", class: "vm", text: headroom)),
+                       ["Warning: mini2 cannot start", "Its VM does not fit beside the VMs already running. memory: VMs would hold 15 GiB of 16 GiB, and 6 GiB must stay free for macOS; cpu: VMs would hold 12 of 10 cores, and 2 must stay free for macOS"])
+        XCTAssertEqual(said(P(host: "imac", class: "unreachable", text: ssh)),
+                       ["Critical: imac cannot be reached", "No job can run there until it answers. \(ssh)"])
+        XCTAssertEqual(said(P(host: "mini", class: "vm_frozen", text: "VM is frozen. Restarting it.")),
+                       ["Critical: mini cannot run jobs", "VM is frozen. Restarting it."])
+        XCTAssertEqual(said(P(host: "", class: "brand_new_class", text: "Something else")), ["Warning: Orchestrator", "Something else"])
+        XCTAssertFalse(P(host: "mini2", class: "vm", text: headroom).plain.critical)
+
+        // The card: plain line first, the writer's own text beneath it only when it says more.
+        let now = date("2026-11-26T09:16:00Z")
+        var s = quietState(heartbeat: now)
+        s.problems = [P(id: "a", host: "mini", class: "vm", text: cut), P(id: "b", host: "mini", class: "vm_frozen", text: "VM is frozen. Restarting it.")]
+        XCTAssertEqual(OrchestratorCard.sections(state: s, seen: true, otherVersion: false, now: now), [.problems([
+            .init(host: "mini", text: "Cannot run jobs. Its VM will not start. vm not started: colima start: exit status 1", age: "", detail: cut),
+            .init(host: "mini", text: "Cannot run jobs. VM is frozen. Restarting it.", age: ""),
+        ])])
+    }
+
+    /// A host that can run no jobs is said again every 30 minutes while it lasts; a warning is said once. A frozen VM the
+    /// orchestrator restarted by itself is said once, from its event.
+    func testACriticalProblemIsRepeatedAndARestartIsAnnounced() {
+        let now = date("2026-11-26T09:16:00Z")
+        var s = quietState(heartbeat: now)
+        s.problems = [.init(id: "host:mini:vm_frozen", host: "mini", class: "vm_frozen", text: "VM is frozen and the forced restart failed: x"),
+                      .init(id: "host:mini2:vm", host: "mini2", class: "vm", text: "vm not started: headroom: memory: full")]
+        var polls = Polls(state: s, startedAt: now)
+        XCTAssertEqual(polls.at(0).map(\.title), ["Critical: mini cannot run jobs", "Warning: mini2 cannot start"])
+        var later: [String] = []
+        for t in stride(from: 60.0, through: 3600, by: 60) {
+            polls.state?.heartbeat = now.addingTimeInterval(t)
+            later += polls.at(t).map { "\(Int(t / 60)) \($0.key)" }
+        }
+        XCTAssertEqual(later, ["30 orch|host:mini:vm_frozen", "60 orch|host:mini:vm_frozen"])
+
+        s.problems = nil
+        s.events = [.init(time: now, kind: "vm_recovered", host: "mini", text: "VM was frozen and was force-restarted")]
+        var after = Polls(state: s, startedAt: now)
+        XCTAssertEqual(after.at(0), [.init(key: "orch|restart|2026-11-26T09:16:00Z|mini", title: "Warning: mini's VM froze and was restarted",
+                                           body: "The orchestrator force-restarted it. Jobs that were running there failed.")])
+        XCTAssertEqual(after.at(60), [])
     }
 
     func testTypicalWaitWeightsByRuns() {
@@ -2352,8 +2412,8 @@ final class OrchestratorStateTests: XCTestCase {
         XCTAssertEqual(polls.at(0), [], "held in quiet hours")
         polls.quiet = false
         XCTAssertEqual(polls.at(0), [
-            .init(key: "orch|host:box-a:reach", title: "Orchestrator problem", body: "box-a: No answer over ssh"),
-            .init(key: "orch|nothing_running", title: "Orchestrator problem", body: "Jobs wait and nothing runs"),
+            .init(key: "orch|host:box-a:reach", title: "Critical: box-a cannot run jobs", body: "Its VM cannot reach GitHub. No answer over ssh", critical: true),
+            .init(key: "orch|nothing_running", title: "Critical: jobs are waiting and nothing is running", body: "Jobs wait and nothing runs", critical: true),
         ], "and sent when they end")
         XCTAssertEqual(polls.at(0), [])
         // The same file goes stale: only that is said, once.
