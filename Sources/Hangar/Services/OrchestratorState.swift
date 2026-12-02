@@ -36,6 +36,64 @@ struct OrchestratorState: Codable, Equatable, Sendable {
         var since: Date? = nil
 
         var summary: String { text.nonEmpty ?? self.class.nonEmpty ?? "Unnamed problem" }
+
+        /// A problem in plain words: how bad it is, what the host cannot do, and one line of why. On 1 Dec 2026 the Mini
+        /// could run no jobs for 10 hours, and the notifications said "Orchestrator problem" above a raw `colima` start log.
+        struct Plain: Equatable, Sendable {
+            /// The host can run no jobs at all until someone or something fixes it.
+            var critical: Bool
+            /// What the host cannot do ("cannot run jobs"); empty when the class says nothing about that.
+            var headline: String
+            var body: String
+        }
+
+        var plain: Plain {
+            let why = text.nonEmpty.map(Self.oneLine) ?? ""
+            func said(_ lead: String) -> String { why.isEmpty ? lead : "\(lead) \(why)" }
+            switch self.class ?? "" {
+            case "vm_frozen":
+                return Plain(critical: true, headline: "cannot run jobs", body: why.isEmpty ? "Its VM is frozen." : why)
+            case "vm" where why.contains("headroom: "):
+                return Plain(critical: false, headline: "cannot start",
+                             body: "Its VM does not fit beside the VMs already running. \(why.components(separatedBy: "headroom: ").last ?? why)")
+            case "vm":
+                return Plain(critical: true, headline: "cannot run jobs", body: said("Its VM will not start."))
+            case "drive":
+                return Plain(critical: true, headline: "cannot run jobs", body: said("The drive that holds its VM is not mounted."))
+            case "reach":
+                return Plain(critical: true, headline: "cannot run jobs", body: said("Its VM cannot reach GitHub."))
+            case "unreachable":
+                return Plain(critical: true, headline: "cannot be reached", body: said("No job can run there until it answers."))
+            case "nothing_running":
+                return Plain(critical: true, headline: "", body: why.isEmpty ? "Jobs are waiting and no runner has started." : why)
+            default:
+                return Plain(critical: false, headline: "", body: why.isEmpty ? summary : why)
+            }
+        }
+
+        /// "Critical: mini cannot run jobs", "Warning: mini2 cannot start", or "Warning: mini" for a class with no headline.
+        var title: String {
+            let p = plain, who = host.nonEmpty ?? "Orchestrator"
+            if self.class == "nothing_running" { return "Critical: jobs are waiting and nothing is running" }
+            return "\(p.critical ? "Critical" : "Warning"): \(who)\(p.headline.isEmpty ? "" : " \(p.headline)")"
+        }
+
+        /// The card's line: the host has its own column there, so the line starts with what it cannot do.
+        var cardLine: String {
+            let p = plain
+            guard let first = p.headline.first else { return p.body }
+            return "\(first.uppercased())\(p.headline.dropFirst()). \(p.body)"
+        }
+
+        /// Cuts a tool's log out of a problem's text: what comes before the first `time="..."` log line, then the message of
+        /// the last `level=fatal` line when there is one. Text with no log lines is returned as it is.
+        static func oneLine(_ text: String) -> String {
+            guard let log = text.range(of: #"time=""#) else { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let head = text[..<log.lowerBound].trimmingCharacters(in: CharacterSet(charactersIn: ": \n"))
+            let fatal = text.matches(of: #/level=fatal msg="((?:[^"\\]|\\.)*)"/#).last
+                .map { String($0.1).replacingOccurrences(of: #"\""#, with: "\"") }
+            return [head, fatal ?? ""].filter { !$0.isEmpty }.joined(separator: ": ")
+        }
     }
 
     struct Event: Codable, Equatable, Sendable {
@@ -203,9 +261,11 @@ extension OrchestratorState {
         var key: String
         var title: String
         var body: String
+        /// A host that can run no jobs: said again every `NotifyGate.criticalCooldown` while it lasts.
+        var critical = false
     }
 
-    /// What is worth announcing now: each open problem, and each memory kill tied to a job since just before this run of
+    /// What is worth announcing now: each open problem, each frozen VM that was restarted, and each memory kill tied to a job since just before this run of
     /// Hangar (`startedAt`), or only, once `silenceConfirmed`, that the orchestrator has stopped reporting or, with `lost`,
     /// that its Mac cannot be reached. A stale state's own problems and events are old news.
     static func notices(state: OrchestratorState?, silenceConfirmed: Bool, lost: Lost? = nil, startedAt: Date, now: Date) -> [Notice] {
@@ -218,7 +278,7 @@ extension OrchestratorState {
         }
         func body(_ host: String?, _ text: String) -> String { (host ?? "").isEmpty ? text : "\(host ?? ""): \(text)" }
         let problems = (state.problems ?? []).compactMap { p in
-            p.id.map { Notice(key: "orch|\($0)", title: "Orchestrator problem", body: body(p.host, p.summary)) }
+            p.id.map { Notice(key: "orch|\($0)", title: p.title, body: p.plain.body, critical: p.plain.critical) }
         }
         // Older kills stay on the card only: announced again at every launch, they would crowd out newer alerts.
         let earliest = startedAt.addingTimeInterval(-staleAfter)
@@ -229,7 +289,13 @@ extension OrchestratorState {
             Notice(key: "orch|kill|\(e.time.map { $0.formatted(.iso8601) } ?? "")|\(e.host ?? "")", title: "Job killed for memory",
                    body: body(e.host, e.text.nonEmpty ?? e.job.nonEmpty ?? "A job was killed for memory"))
         }
-        return problems + kills
+        // A frozen VM the orchestrator restarted by itself: the problem may open and close between two polls.
+        let restarts = (state.events ?? []).reversed().filter { $0.kind == "vm_recovered" && $0.time.map { $0 >= earliest } == true }.map { e in
+            Notice(key: "orch|restart|\(e.time.map { $0.formatted(.iso8601) } ?? "")|\(e.host ?? "")",
+                   title: "Warning: \(e.host.nonEmpty ?? "a host")'s VM froze and was restarted",
+                   body: "The orchestrator force-restarted it. Jobs that were running there failed.")
+        }
+        return problems + restarts + kills
     }
 }
 
@@ -365,6 +431,8 @@ extension OrchestratorState {
 /// still apply to what is offered.
 struct OrchestratorAnnouncer {
     private var sent: Set<String> = []
+    /// When each notice was last offered, to say a critical one again.
+    private var offeredAt: [String: Date] = [:]
     /// What a silent orchestrator would be announced as.
     private enum Silence { case notReporting, cannotReach }
     /// How long successful polls have seen the same silence, with nothing else in between.
@@ -406,7 +474,17 @@ struct OrchestratorAnnouncer {
         let current = OrchestratorState.notices(state: state,
                                                 silenceConfirmed: silence != nil && (silentFor >= OrchestratorState.staleAfter || overdue),
                                                 lost: lost, startedAt: startedAt, now: now)
-        if fresh { sent.formIntersection(current.map(\.key)) }
-        return quiet ? [] : current.filter { sent.insert($0.key).inserted }
+        if fresh {
+            sent.formIntersection(current.map(\.key))
+            offeredAt = offeredAt.filter { sent.contains($0.key) }
+        }
+        if quiet { return [] }
+        // A critical problem is offered again every `criticalCooldown` while it lasts; anything else once.
+        return current.filter { n in
+            let again = n.critical && offeredAt[n.key].map { now.timeIntervalSince($0) >= NotifyGate.criticalCooldown } == true
+            guard sent.insert(n.key).inserted || again else { return false }
+            offeredAt[n.key] = now
+            return true
+        }
     }
 }

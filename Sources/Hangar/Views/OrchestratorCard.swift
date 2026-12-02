@@ -7,6 +7,8 @@ struct OrchestratorCard: View {
         var host: String
         var text: String
         var age: String
+        /// The writer's own text, shown small under the plain line when it says more than that line does.
+        var detail = ""
     }
 
     enum Part: Equatable {
@@ -33,7 +35,9 @@ struct OrchestratorCard: View {
             let detail = state.map { "Last heartbeat \(age($0.heartbeat)) ago" } ?? "No heartbeat read since Hangar started"
             return [lost.map { .cannotReach($0.mac, detail) } ?? .notReporting(detail)]
         }
-        let problems = (state.problems ?? []).map { Row(host: $0.host ?? "", text: $0.summary, age: age($0.since)) }
+        let problems = (state.problems ?? []).map {
+            Row(host: $0.host ?? "", text: $0.cardLine, age: age($0.since), detail: $0.cardLine.contains($0.summary) ? "" : $0.summary)
+        }
         var parts: [Part] = [problems.isEmpty ? .noProblems : .problems(problems)]
         let advice = (state.recommendations ?? []).compactMap(\.text.nonEmpty)
         if !advice.isEmpty { parts.append(.recommendations(advice)) }
@@ -50,7 +54,7 @@ struct OrchestratorCard: View {
         let labels = ["idle_removed": "Idle runner removed", "hung_release": "Hung runner released", "failed_start": "Runner failed to start",
                       "runner_error": "Runner error", "count_mismatch": "Waiting count mismatch", "problem_opened": "Problem opened",
                       "problem_closed": "Problem closed", "memory_kill": "Memory kill",
-                      "priority_on": "Priority on", "priority_off": "Priority off"]
+                      "priority_on": "Priority on", "priority_off": "Priority off", "vm_recovered": "Frozen VM restarted"]
         let label = event.kind.nonEmpty.map { labels[$0] ?? $0.replacingOccurrences(of: "_", with: " ") } ?? "Event"
         return event.text.nonEmpty.map { "\(label): \($0)" } ?? label
     }
@@ -144,7 +148,13 @@ struct OrchestratorCard: View {
                         Text(verbatim: row.host).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                             .frame(width: 130, alignment: .leading)
                     }
-                    wrapped(row.text).foregroundStyle(color)
+                    VStack(alignment: .leading, spacing: 2) {
+                        wrapped(row.text).foregroundStyle(color)
+                        if !row.detail.isEmpty {
+                            Text(verbatim: row.detail).font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
+                                .lineLimit(4).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                     Text(row.age).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.muted)
                         .frame(width: 52, alignment: .trailing)
                 }
