@@ -26,7 +26,14 @@ struct MonitorWindow: View {
                     let orchestrator = OrchestratorCard.sections(state: store.orchestrator, seen: store.orchestratorSeen,
                                                                  otherVersion: store.orchestratorOtherVersion, lost: store.orchestratorLost,
                                                                  now: ctx.date)
-                    if !orchestrator.isEmpty { OrchestratorCard(parts: orchestrator) }
+                    ForEach(store.pauseLines(now: ctx.date), id: \.host) { line in
+                        PauseLine(status: line, now: ctx.date) { Task { await store.choosePause(line.host, entry: nil) } }
+                    }
+                    if !orchestrator.isEmpty {
+                        OrchestratorCard(parts: orchestrator, now: ctx.date,
+                                         pause: { host, entry in Task { await store.choosePause(host, entry: entry) } },
+                                         resume: { host in Task { await store.choosePause(host, entry: nil) } })
+                    }
                     if !store.onDemand.isEmpty { OnDemandCard(runners: store.onDemand, now: ctx.date) }
                     UpNextCard(queue: store.queue, now: ctx.date,
                                priority: priorityOn ? store.orchestrator?.priority?.repo : nil,

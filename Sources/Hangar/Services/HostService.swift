@@ -257,8 +257,18 @@ actor HostService {
 
     /// Replaces the orchestrator's priority file with `content`.
     func writePriority(_ host: HostSpec, content: String) async throws {
-        if let t = host.target { _ = try await ssh(t, PriorityRule.writeScript, stdin: content, timeout: 15) }
-        else { _ = try await Shell.run("/bin/sh", ["-c", PriorityRule.writeScript], stdin: content, timeout: 15) }
+        try await writeOrchestratorFile(host, script: PriorityRule.writeScript, content: content)
+    }
+
+    /// Replaces the orchestrator's file of paused Macs with `content`.
+    func writePauses(_ host: HostSpec, content: String) async throws {
+        try await writeOrchestratorFile(host, script: PauseRule.writeScript, content: content)
+    }
+
+    /// `script` is one of `OrchestratorFile.writeScript`'s; the content goes on standard input.
+    private func writeOrchestratorFile(_ host: HostSpec, script: String, content: String) async throws {
+        if let t = host.target { _ = try await ssh(t, script, stdin: content, timeout: 15) }
+        else { _ = try await Shell.run("/bin/sh", ["-c", script], stdin: content, timeout: 15) }
     }
 
     /// nil when the host has no native runner dirs.

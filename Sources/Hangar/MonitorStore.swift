@@ -20,6 +20,11 @@ final class MonitorStore {
     /// The latest write, so the next one can follow it, and how many are still going.
     private var priorityWrite: Task<Void, Error>?
     private var priorityWrites = 0
+    /// What was last asked about each Mac's pause, until the orchestrator's report shows it; the same shape as priority's.
+    private var pauseAsks: [String: PauseAsk] = [:]
+    private var pauseWriteErrors: [String: String] = [:]
+    private var pauseWrite: Task<Void, Error>?
+    private var pauseWrites = 0
     /// How often the orchestrator's file alone is read while a choice is unconfirmed. A test sets it short.
     var priorityReadInterval: TimeInterval = 5
     private var orchestratorAnnouncer = OrchestratorAnnouncer()
@@ -164,9 +169,7 @@ final class MonitorStore {
         } catch {
             priorityWrites -= 1
             guard priorityAsked == ask else { return }
-            if case ShellError.failed(_, let message) = error {
-                priorityWriteError = message.split(separator: "\n").last.map(String.init) ?? "the command failed"
-            } else { priorityWriteError = (error as? LocalizedError)?.errorDescription ?? "the command failed" }
+            priorityWriteError = Self.writeErrorText(error)
             return
         }
         while priorityAsked == ask, Date().timeIntervalSince(ask.since) < PriorityRule.confirmWithin {
@@ -183,6 +186,59 @@ final class MonitorStore {
         // Not while a write is going: choosing what is already on matches at once, and a write that then fails must still be said.
         if let ask = priorityAsked, priorityWrites == 0, priorityWriteError == nil,
            PriorityRule.confirms(orchestrator, ask.repo, now: now) { priorityAsked = nil }
+    }
+
+    /// Why a write to the orchestrator's Mac failed, in one line: the last line of what the command said.
+    private static func writeErrorText(_ error: Error) -> String {
+        if case ShellError.failed(_, let message) = error {
+            return message.split(separator: "\n").last.map(String.init) ?? "the command failed"
+        }
+        return (error as? LocalizedError)?.errorDescription ?? "the command failed"
+    }
+
+    func pauseLines(now: Date) -> [PauseStatus] {
+        PauseRule.lines(state: orchestrator, asks: pauseAsks, writeErrors: pauseWriteErrors, now: now)
+    }
+
+    /// Asks the orchestrator to pause `host` as `entry` says, or with nil to resume it, then reads its file until it says so.
+    /// The whole set of paused Macs is written each time, worked out when the write starts, so two choices made close
+    /// together both hold. A later choice for the same Mac takes over from this one.
+    func choosePause(_ host: String, entry: PauseEntry?) async {
+        let now = Date()
+        guard PauseRule.hosts(state: orchestrator, now: now).contains(host) else { return }
+        let config = Config.load(), ask = PauseAsk(host: host, entry: entry, since: now)
+        pauseAsks[host] = ask; pauseWriteErrors[host] = nil
+        // One write at a time, in the order chosen. One already overtaken for its Mac is skipped: the later write carries it.
+        let previous = pauseWrite
+        let write = Task { [backend] in
+            _ = await previous?.result
+            guard pauseAsks[host] == ask else { return }
+            let pauses = PauseRule.merged(state: orchestrator, asks: Array(pauseAsks.values), failed: Set(pauseWriteErrors.keys), now: Date())
+            try await backend.setPauses(pauses, config: config)
+        }
+        pauseWrite = write
+        pauseWrites += 1
+        do {
+            try await write.value
+            pauseWrites -= 1
+        } catch {
+            pauseWrites -= 1
+            if pauseAsks[host] == ask { pauseWriteErrors[host] = Self.writeErrorText(error) }
+            return
+        }
+        while pauseAsks[host] == ask, Date().timeIntervalSince(ask.since) < PauseRule.confirmWithin {
+            try? await Task.sleep(for: .seconds(priorityReadInterval))
+            if Task.isCancelled { return }
+            guard let state = await backend.readOrchestrator(config: config), pauseAsks[host] == ask else { continue }
+            orchestrator = state
+            forgetPausesOnceShown(now: Date())
+        }
+    }
+
+    /// A confirmed choice is forgotten, so that a timed pause ending later does not read as a failure to apply it.
+    private func forgetPausesOnceShown(now: Date) {
+        guard pauseWrites == 0 else { return }        // as for priority: not while a write is going
+        pauseAsks = pauseAsks.filter { pauseWriteErrors[$0.key] != nil || !PauseRule.confirms(orchestrator, $0.value, now: now) }
     }
 
     private func apply(_ snapshot: BackendSnapshot, config: Config, now: Date) {
@@ -417,6 +473,7 @@ final class MonitorStore {
         orchestratorOtherVersion = snap.orchestratorOtherVersion
         orchestratorLost = snap.orchestratorLost
         forgetPriorityOnceShown(now: now)
+        forgetPausesOnceShown(now: now)
         failedSteps.merge(snap.failedSteps) { _, new in new }
         if failedSteps.count > 500 { failedSteps = snap.failedSteps }       // far more than the 20 failures the file keeps
         // Polls are at most the interval apart (60 s with the window hidden); two more minutes covers a slow one.

@@ -13,15 +13,23 @@ enum PriorityStatus: Equatable {
     case failed(String)
 }
 
+/// The small files beside the orchestrator's config that Hangar writes and the orchestrator reads.
+enum OrchestratorFile {
+    /// Replaces the file called `name` in one step. `name` is one of Hangar's own constants and the content arrives on standard
+    /// input, so nothing a file or a person supplied reaches a shell. The temporary name carries the shell's process number,
+    /// so two writes never share one.
+    static func writeScript(_ name: String) -> String {
+        #"f="$HOME/.config/runner-orchestrator/\#(name)"; t="$f.tmp.$$"; cat > "$t" && mv "$t" "$f""#
+    }
+}
+
 /// Putting one project first. The orchestrator reads a small file; only its own report says whether priority is on.
 enum PriorityRule {
     static let confirmWithin: TimeInterval = 60
     static let duration: TimeInterval = 2 * 3600
     private static let forgetAfter: TimeInterval = 5 * 60
 
-    /// The file's name is fixed and its content arrives on standard input, so a project's name never reaches a shell.
-    /// The temporary name carries the shell's process number, so two writes never share one.
-    static let writeScript = #"f="$HOME/.config/runner-orchestrator/priority.json"; t="$f.tmp.$$"; cat > "$t" && mv "$t" "$f""#
+    static let writeScript = OrchestratorFile.writeScript("priority.json")
 
     /// The projects that can be chosen. None unless a current orchestrator says it supports priority.
     static func choices(state: OrchestratorState?, now: Date) -> [String] {

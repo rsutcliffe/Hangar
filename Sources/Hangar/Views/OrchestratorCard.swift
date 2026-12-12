@@ -18,12 +18,25 @@ struct OrchestratorCard: View {
         case needsUpdate
         case noProblems
         case problems([Row])
+        /// Each Mac the orchestrator places jobs on, and whether it is paused.
+        case macs([Mac])
         case recommendations([String])
         case events(inLast24h: Int?, [Row])
         case typicalWait(String)
     }
 
+    struct Mac: Equatable {
+        var host: String
+        var paused = false
+    }
+
     let parts: [Part]
+    var now = Date()
+    /// Pauses a Mac as the entry says, and resumes one. Without them the Macs are listed with no buttons.
+    var pause: ((String, PauseEntry) -> Void)?
+    var resume: ((String) -> Void)?
+    /// The "Pause now" choice waiting for its confirmation.
+    @State private var moving: (host: String, length: PauseLength)?
 
     /// The card's contents from top to bottom; empty when there is no card (no state, and none ever seen).
     nonisolated static func sections(state: OrchestratorState?, seen: Bool, otherVersion: Bool, lost: OrchestratorState.Lost? = nil,
@@ -39,6 +52,8 @@ struct OrchestratorCard: View {
             Row(host: $0.host ?? "", text: $0.cardLine, age: age($0.since), detail: $0.cardLine.contains($0.summary) ? "" : $0.summary)
         }
         var parts: [Part] = [problems.isEmpty ? .noProblems : .problems(problems)]
+        let pausable = PauseRule.hosts(state: state, now: now), paused = PauseRule.reported(state, now: now)
+        if !pausable.isEmpty { parts.append(.macs(pausable.map { Mac(host: $0, paused: paused[$0] != nil) })) }
         let advice = (state.recommendations ?? []).compactMap(\.text.nonEmpty)
         if !advice.isEmpty { parts.append(.recommendations(advice)) }
         // The file lists events newest last; the card shows the newest first.
@@ -54,7 +69,9 @@ struct OrchestratorCard: View {
         let labels = ["idle_removed": "Idle runner removed", "hung_release": "Hung runner released", "failed_start": "Runner failed to start",
                       "runner_error": "Runner error", "count_mismatch": "Waiting count mismatch", "problem_opened": "Problem opened",
                       "problem_closed": "Problem closed", "memory_kill": "Memory kill",
-                      "priority_on": "Priority on", "priority_off": "Priority off", "vm_recovered": "Frozen VM restarted"]
+                      "priority_on": "Priority on", "priority_off": "Priority off", "vm_recovered": "Frozen VM restarted",
+                      "host_paused": "Paused for CI", "host_resumed": "Taking CI jobs again", "pause_cancelled": "Runs cancelled to move them",
+                      "pause_rerun": "Runs started again on another Mac", "pause_rerun_failed": "Not run again"]
         let label = event.kind.nonEmpty.map { labels[$0] ?? $0.replacingOccurrences(of: "_", with: " ") } ?? "Event"
         return event.text.nonEmpty.map { "\(label): \($0)" } ?? label
     }
@@ -90,12 +107,55 @@ struct OrchestratorCard: View {
         return seconds % 60 == 0 ? "\(seconds / 60)m" : "\(seconds / 60)m \(seconds % 60)s"
     }
 
+    private var macs: [Mac] {
+        for case .macs(let macs) in parts { return macs }
+        return []
+    }
+
     var body: some View {
         CollapsibleSection(.orchestrator, title: "Orchestrator", summary: .orchestrator(parts)) {
+            EmptyView()
+        } accessory: {
+            // In the header, like Prioritise, so it is there whether or not the section is collapsed.
+            if !macs.isEmpty, let pause, let resume {
+                Menu("Pause a Mac") {
+                    ForEach(macs, id: \.host) { mac in
+                        if mac.paused {
+                            Button { resume(mac.host) } label: { Text(verbatim: "Resume \(mac.host)") }
+                        } else {
+                            Menu { lengths { pause(mac.host, PauseEntry(until: $0.end(from: Date()))) } } label: {
+                                Text(verbatim: "Pause \(mac.host): its jobs finish")
+                            }
+                            Menu { lengths { moving = (mac.host, $0) } } label: {
+                                Text(verbatim: "Pause \(mac.host) now: its jobs move")
+                            }
+                        }
+                    }
+                }
+                .menuStyle(.borderlessButton).font(.system(size: 11)).fixedSize()
+                .help("Take a Mac out of CI for a while, to use it for other work")
+            }
+        } content: {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                 Divider().overlay(Theme.line)
                 section(part).padding(.vertical, 8)
             }
+        }
+        .confirmationDialog(Text(verbatim: "Stop the jobs running on \(moving?.host ?? "") and run them again on another Mac?"),
+                            isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }), titleVisibility: .visible) {
+            Button("Pause now", role: .destructive) {
+                if let m = moving { pause?(m.host, PauseEntry(until: m.length.end(from: Date()), now: true)) }
+                moving = nil
+            }
+        } message: {
+            Text("Each run with a job there is cancelled, then its cancelled jobs start again. A cancelled run also restarts its jobs on other Macs.")
+        }
+    }
+
+    /// The three lengths a pause can have, as menu items.
+    private func lengths(_ choose: @escaping (PauseLength) -> Void) -> some View {
+        ForEach(PauseLength.allCases, id: \.self) { length in
+            Button(length.label(from: now)) { choose(length) }
         }
     }
 
@@ -112,6 +172,18 @@ struct OrchestratorCard: View {
             Text("No problems").font(.system(size: 12)).foregroundStyle(Theme.muted)
         case .problems(let rows):
             list(rows, color: Theme.problemText)
+        case .macs(let macs):
+            VStack(alignment: .leading, spacing: 4) {
+                heading("Macs")
+                ForEach(macs, id: \.host) { mac in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(verbatim: mac.host).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                            .frame(width: 130, alignment: .leading)
+                        Text(mac.paused ? "Paused for CI" : "Taking CI jobs").font(.system(size: 12))
+                            .foregroundStyle(mac.paused ? Theme.problemText : Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
         case .recommendations(let advice):
             VStack(alignment: .leading, spacing: 4) {
                 heading("Recommendations")

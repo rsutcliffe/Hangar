@@ -2,6 +2,12 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.1.31 - 2026-12-12
+
+- A Mac can be taken out of CI for a while, to use it for other work. The Orchestrator section's header has a "Pause a Mac" menu, there whether or not the section is collapsed. "Pause" sends the Mac no new job, lets the jobs running there finish, then stops its VM. "Pause now" stops its jobs and runs them again on another Mac; it asks first, because a cancelled run also restarts its jobs on other Macs. Each lasts 2 hours, until 07:00, or until you resume it.
+- A paused Mac has its own line under the window's header ("mini is paused for CI until 07:00"), with Resume. The line stays for as long as the Mac is paused, so a pause is not forgotten. The Orchestrator card lists each Mac and whether it is taking CI jobs.
+- Needs a runner orchestrator that reads `paused.json`; with an older one the menu is not shown.
+
 ## 0.1.30 - 2026-12-02
 
 - The warning that a Mac's VM froze and was restarted no longer says that jobs failed, which it cannot know and which was wrong when nothing was running. It now says that any job that was running there will have failed.
