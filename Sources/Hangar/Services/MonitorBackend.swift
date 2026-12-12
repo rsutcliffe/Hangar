@@ -51,6 +51,8 @@ protocol MonitorBackend: Sendable {
     func diagnose(config: Config) async -> ConnectionReport
     /// Writes the choice on the Mac the orchestrator's state came from; nil stops it.
     func setPriority(_ repo: String?, config: Config) async throws
+    /// Writes the whole set of paused Macs on that same Mac; a Mac left out is resumed.
+    func setPauses(_ pauses: [String: PauseEntry], config: Config) async throws
     /// That Mac's state file only, with nothing asked of GitHub.
     func readOrchestrator(config: Config) async -> OrchestratorState?
 }
@@ -217,6 +219,11 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
     func setPriority(_ repo: String?, config: Config) async throws {
         guard let host = supplier() else { throw ShellError.failed(2, "No Mac has supplied the orchestrator's state") }
         try await hosts.writePriority(host, content: PriorityRule.file(repo: repo, now: Date()))
+    }
+
+    func setPauses(_ pauses: [String: PauseEntry], config: Config) async throws {
+        guard let host = supplier() else { throw ShellError.failed(2, "No Mac has supplied the orchestrator's state") }
+        try await hosts.writePauses(host, content: PauseRule.file(pauses))
     }
 
     func readOrchestrator(config: Config) async -> OrchestratorState? {

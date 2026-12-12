@@ -1127,6 +1127,11 @@ final class FakeBackend: MonitorBackend, @unchecked Sendable {
         if let writeError { throw writeError }
         writeLock.withLock { written.append(repo) }
     }
+    nonisolated(unsafe) var pausesWritten: [[String: PauseEntry]] = []
+    func setPauses(_ pauses: [String: PauseEntry], config: Config) async throws {
+        if let writeError { throw writeError }
+        writeLock.withLock { pausesWritten.append(pauses) }
+    }
     func readOrchestrator(config: Config) async -> OrchestratorState? {
         await MainActor.run { onRead?() }
         return reads.isEmpty ? nil : reads.removeFirst()
@@ -2911,5 +2916,181 @@ final class PriorityControlTests: XCTestCase {
         state.priority = .init(repo: "web", until: now.addingTimeInterval(60))
         XCTAssertTrue(PriorityRule.isOn(state: state, now: now))
         XCTAssertFalse(PriorityRule.isOn(state: state, now: now.addingTimeInterval(3600)))
+    }
+}
+
+final class PauseRuleTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_797_102_000)        // 12 Dec 2026, 19:00 UTC
+
+    private func state(hosts: [String]? = ["mini", "imac", "m6"], paused: [OrchestratorState.Paused] = [], heartbeatAgo: Double = 5) -> OrchestratorState {
+        var s = OrchestratorState(version: 1, heartbeat: now.addingTimeInterval(-heartbeatAgo))
+        s.hosts = hosts
+        s.paused = paused.isEmpty ? nil : paused
+        return s
+    }
+
+    func testDecodesWithAndWithoutThePauseFields() throws {
+        let old = try XCTUnwrap(OrchestratorState.parse(#"{"version":1,"heartbeat":"2026-12-12T19:00:00Z"}"#))
+        XCTAssertNil(old.hosts)
+        XCTAssertNil(old.paused)
+        let new = try XCTUnwrap(OrchestratorState.parse(
+            #"{"version":1,"heartbeat":"2026-12-12T19:00:00Z","hosts":["mini","m6"],"paused":[{"host":"mini","until":"2026-12-13T07:00:00Z"},{"host":"m6","now":true}]}"#))
+        XCTAssertEqual(new.hosts, ["mini", "m6"])
+        XCTAssertEqual(new.paused, [.init(host: "mini", until: ISO8601DateFormatter().date(from: "2026-12-13T07:00:00Z")), .init(host: "m6", now: true)])
+    }
+
+    func testNoMacCanBePausedWithoutACurrentOrchestratorThatSupportsIt() {
+        XCTAssertEqual(PauseRule.hosts(state: state(), now: now), ["mini", "imac", "m6"])
+        XCTAssertEqual(PauseRule.hosts(state: nil, now: now), [])
+        XCTAssertEqual(PauseRule.hosts(state: state(hosts: nil), now: now), [], "an older orchestrator")
+        XCTAssertEqual(PauseRule.hosts(state: state(heartbeatAgo: 3600), now: now), [])
+        XCTAssertEqual(PauseRule.hosts(state: state(hosts: ["mini", "a b", "x\"y", "$(id)"]), now: now), ["mini"])
+    }
+
+    func testATimedPauseThatHasEndedIsNotReported() {
+        let s = state(paused: [.init(host: "mini", until: now.addingTimeInterval(-1)), .init(host: "m6"), .init(host: "imac", until: now.addingTimeInterval(60), now: true)])
+        XCTAssertEqual(PauseRule.reported(s, now: now), ["m6": PauseEntry(), "imac": PauseEntry(until: now.addingTimeInterval(60), now: true)])
+    }
+
+    func testTheLengthsOffered() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        XCTAssertEqual(PauseLength.twoHours.end(from: now, calendar: utc), now.addingTimeInterval(7200))
+        XCTAssertNil(PauseLength.untilResumed.end(from: now, calendar: utc))
+        XCTAssertEqual(PauseLength.untilMorning.end(from: now, calendar: utc), ISO8601DateFormatter().date(from: "2026-12-13T07:00:00Z"))
+        XCTAssertEqual(PauseLength.untilMorning.label(from: now, calendar: utc), "Until 07:00 tomorrow")
+        let small = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T01:30:00Z"))      // after midnight: 07:00 is today
+        XCTAssertEqual(PauseLength.untilMorning.end(from: small, calendar: utc), ISO8601DateFormatter().date(from: "2026-12-13T07:00:00Z"))
+        XCTAssertEqual(PauseLength.untilMorning.label(from: small, calendar: utc), "Until 07:00")
+    }
+
+    func testTheFileHoldsEveryPausedMac() {
+        let until = Date(timeIntervalSince1970: 1_797_145_200)
+        XCTAssertEqual(PauseRule.file([:]), "{\"hosts\":{}}\n")
+        XCTAssertEqual(PauseRule.file(["mini": PauseEntry(until: until, now: true), "imac": PauseEntry(), "bad name": PauseEntry()]),
+                       "{\"hosts\":{\"imac\":{},\"mini\":{\"until\":\"\(until.formatted(.iso8601))\",\"now\":true}}}\n")
+        XCTAssertEqual(PauseRule.writeScript,
+                       #"f="$HOME/.config/runner-orchestrator/paused.json"; t="$f.tmp.$$"; cat > "$t" && mv "$t" "$f""#)
+    }
+
+    /// Two choices made seconds apart: the second write must still hold the first, which the orchestrator has not reported yet.
+    func testAWriteKeepsWhatIsReportedAndWhatWasJustAsked() {
+        let reported = state(paused: [.init(host: "m6", now: true)])
+        let asks = [PauseAsk(host: "mini", entry: PauseEntry(), since: now.addingTimeInterval(-2)),
+                    PauseAsk(host: "imac", entry: PauseEntry(until: now.addingTimeInterval(7200)), since: now)]
+        XCTAssertEqual(PauseRule.merged(state: reported, asks: asks, failed: [], now: now),
+                       ["m6": PauseEntry(now: true), "mini": PauseEntry(), "imac": PauseEntry(until: now.addingTimeInterval(7200))])
+        let resume = [PauseAsk(host: "m6", entry: nil, since: now)]
+        XCTAssertEqual(PauseRule.merged(state: reported, asks: resume, failed: [], now: now), [:])
+        let stale = [PauseAsk(host: "mini", entry: PauseEntry(), since: now),
+                     PauseAsk(host: "imac", entry: PauseEntry(), since: now.addingTimeInterval(-600))]
+        XCTAssertEqual(PauseRule.merged(state: reported, asks: stale, failed: ["mini"], now: now), ["m6": PauseEntry(now: true)],
+                       "a failed or old ask is not written again")
+    }
+
+    func testEachLineSaysWhereItsMacStands() {
+        let paused = state(paused: [.init(host: "mini", until: now.addingTimeInterval(3600))])
+        func lines(_ s: OrchestratorState?, _ ask: PauseAsk? = nil, error: String? = nil) -> [PauseStatus] {
+            PauseRule.lines(state: s, asks: ask.map { [$0.host: $0] } ?? [:], writeErrors: error.map { ["mini": $0] } ?? [:], now: now)
+        }
+        func ask(_ entry: PauseEntry?, ago: Double = 0) -> PauseAsk { PauseAsk(host: "mini", entry: entry, since: now.addingTimeInterval(-ago)) }
+        XCTAssertEqual(lines(state()), [])
+        XCTAssertEqual(lines(paused), [.paused(host: "mini", until: now.addingTimeInterval(3600))])
+        XCTAssertEqual(lines(state(), ask(PauseEntry())), [.asking(host: "mini", pausing: true)])
+        XCTAssertEqual(lines(paused, ask(nil)), [.asking(host: "mini", pausing: false)])
+        XCTAssertEqual(lines(paused, ask(PauseEntry(until: now.addingTimeInterval(3600.4)))), [.paused(host: "mini", until: now.addingTimeInterval(3600))],
+                       "the orchestrator's whole seconds confirm it")
+        XCTAssertEqual(lines(state(), ask(PauseEntry(), ago: 60)),
+                       [.failed(host: "mini", message: "The orchestrator has not confirmed the choice for mini. It reports it taking jobs.", paused: false)])
+        XCTAssertEqual(lines(paused, ask(nil, ago: 5), error: "Permission denied"),
+                       [.failed(host: "mini", message: "Could not send the choice for mini: Permission denied. The orchestrator reports it paused.", paused: true)])
+        XCTAssertEqual(lines(paused, ask(nil, ago: 600)), [.paused(host: "mini", until: now.addingTimeInterval(3600))], "an old ask is forgotten")
+        XCTAssertEqual(lines(state(heartbeatAgo: 3600)), [], "a stale report pauses nothing on screen")
+    }
+
+    func testTheLineTextAndWhenResumeIsOffered() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let today = now.addingTimeInterval(3600), tomorrow = now.addingTimeInterval(12 * 3600)
+        XCTAssertEqual(PauseLine.text(.paused(host: "mini", until: nil), now: now, calendar: utc), "mini is paused for CI until you resume it")
+        XCTAssertEqual(PauseLine.text(.paused(host: "mini", until: today), now: now, calendar: utc),
+                       "mini is paused for CI until \(today.formatted(date: .omitted, time: .shortened))")
+        XCTAssertEqual(PauseLine.text(.paused(host: "mini", until: tomorrow), now: now, calendar: utc),
+                       "mini is paused for CI until \(tomorrow.formatted(date: .omitted, time: .shortened)) tomorrow")
+        XCTAssertEqual(PauseLine.text(.asking(host: "m6", pausing: true), now: now), "Asking the orchestrator to pause m6…")
+        XCTAssertEqual(PauseLine.text(.asking(host: "m6", pausing: false), now: now), "Asking the orchestrator to resume m6…")
+        XCTAssertTrue(PauseLine.canResume(.paused(host: "mini", until: nil)))
+        XCTAssertFalse(PauseLine.canResume(.asking(host: "mini", pausing: true)))
+        XCTAssertTrue(PauseLine.canResume(.failed(host: "mini", message: "No.", paused: true)), "a failed resume must not take away Resume")
+        XCTAssertFalse(PauseLine.canResume(.failed(host: "mini", message: "No.", paused: false)))
+    }
+
+    func testTheCardListsTheMacsAndWhichArePaused() {
+        let s = state(paused: [.init(host: "imac")])
+        XCTAssertEqual(OrchestratorCard.sections(state: s, seen: true, otherVersion: false, now: now),
+                       [.noProblems, .macs([.init(host: "mini"), .init(host: "imac", paused: true), .init(host: "m6")])])
+        XCTAssertEqual(OrchestratorCard.sections(state: state(hosts: nil), seen: true, otherVersion: false, now: now), [.noProblems],
+                       "an older orchestrator: no Macs part")
+    }
+}
+
+@MainActor
+final class PauseStoreTests: XCTestCase {
+    private func state(paused: [String: PauseEntry] = [:]) -> OrchestratorState {
+        var s = OrchestratorState(version: 1, heartbeat: Date())
+        s.hosts = ["mini", "imac"]
+        s.paused = paused.isEmpty ? nil : paused.sorted { $0.key < $1.key }.map { .init(host: $0.key, until: $0.value.until, now: $0.value.now) }
+        return s
+    }
+
+    private func store(_ backend: FakeBackend) async -> MonitorStore {
+        var snap = BackendSnapshot(runners: [], queue: [])
+        snap.orchestrator = state()
+        snap.orchestratorSeenOn = "mac"
+        backend.script = [.success(snap)]
+        let store = MonitorStore(backend: backend)
+        store.recordHistory = false
+        store.priorityReadInterval = 0.01
+        await store.refresh()
+        return store
+    }
+
+    func testAPauseIsShownOnlyOnceTheOrchestratorSaysSo() async {
+        let backend = FakeBackend([])
+        let store = await store(backend)
+        backend.reads = [state(), state(paused: ["mini": PauseEntry(now: true)])]
+        var seen: [[PauseStatus]] = []
+        backend.onRead = { seen.append(store.pauseLines(now: Date())) }
+        await store.choosePause("mini", entry: PauseEntry(now: true))
+        XCTAssertEqual(backend.pausesWritten, [["mini": PauseEntry(now: true)]])
+        XCTAssertEqual(seen.first, [.asking(host: "mini", pausing: true)])
+        XCTAssertEqual(store.pauseLines(now: Date()), [.paused(host: "mini", until: nil)])
+    }
+
+    func testResumeWritesTheSetWithoutTheMac() async {
+        let backend = FakeBackend([])
+        let store = await store(backend)
+        backend.reads = [state(paused: ["mini": PauseEntry(), "imac": PauseEntry()])]
+        await store.choosePause("imac", entry: PauseEntry())
+        backend.reads = [state(paused: ["imac": PauseEntry()])]
+        await store.choosePause("mini", entry: nil)
+        XCTAssertEqual(backend.pausesWritten.last, ["imac": PauseEntry()])
+        XCTAssertEqual(store.pauseLines(now: Date()), [.paused(host: "imac", until: nil)])
+    }
+
+    func testAMacTheOrchestratorDoesNotNameIsNotWritten() async {
+        let backend = FakeBackend([])
+        let store = await store(backend)
+        await store.choosePause("laptop", entry: PauseEntry())
+        XCTAssertEqual(backend.pausesWritten, [])
+    }
+
+    func testAFailedWriteIsSaid() async {
+        let backend = FakeBackend([])
+        let store = await store(backend)
+        backend.writeError = ShellError.failed(255, "ssh: connect to host mini port 22: Operation timed out")
+        await store.choosePause("mini", entry: PauseEntry())
+        XCTAssertEqual(store.pauseLines(now: Date()),
+                       [.failed(host: "mini", message: "Could not send the choice for mini: ssh: connect to host mini port 22: Operation timed out. The orchestrator reports it taking jobs.", paused: false)])
     }
 }

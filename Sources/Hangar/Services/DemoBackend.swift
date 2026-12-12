@@ -8,6 +8,7 @@ final class DemoBackend: MonitorBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var restarted: [String: Date] = [:]
     private var prioritised: String?
+    private var paused: [String: PauseEntry] = [:]
     private let t0 = Date()
 
     init(scenario: Scenario) { self.scenario = scenario }
@@ -130,10 +131,13 @@ final class DemoBackend: MonitorBackend, @unchecked Sendable {
         var state = Self.orchestratorState(now: now)
         state.priorityRepos = ["api-server", "web"]
         state.priority = lock.withLock { prioritised }.map { .init(repo: $0, until: now.addingTimeInterval(PriorityRule.duration)) }
+        state.hosts = ["mac-mini", "studio"]
+        state.paused = lock.withLock { paused }.sorted { $0.key < $1.key }.map { .init(host: $0.key, until: $0.value.until, now: $0.value.now) }
         return state
     }
 
     func setPriority(_ repo: String?, config: Config) async throws { lock.withLock { prioritised = repo } }
+    func setPauses(_ pauses: [String: PauseEntry], config: Config) async throws { lock.withLock { paused = pauses } }
     func readOrchestrator(config: Config) async -> OrchestratorState? { demoState(now: Date()) }
 
     func restart(_ id: String, config: Config) async throws { lock.withLock { restarted[id] = Date() } }

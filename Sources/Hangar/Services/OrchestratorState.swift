@@ -27,6 +27,18 @@ struct OrchestratorState: Codable, Equatable, Sendable {
         var until: Date? = nil
     }
 
+    /// The Macs that run on-demand jobs, by the orchestrator's names. Absent from an orchestrator that cannot pause one.
+    var hosts: [String]? = nil
+    /// Present only while a Mac is paused.
+    var paused: [Paused]? = nil
+
+    struct Paused: Codable, Equatable, Sendable {
+        var host: String? = nil
+        /// Absent for a pause that lasts until the Mac is resumed.
+        var until: Date? = nil
+        var now: Bool? = nil
+    }
+
     struct Problem: Codable, Equatable, Sendable {
         var id: String? = nil
         /// Empty for a problem that belongs to no host.
