@@ -2,6 +2,11 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.1.35 - 2026-12-18
+
+- Hangar reads your other Macs faster. It keeps one SSH connection to each Mac open for two minutes and shares it between commands, where it opened a new one for every command. Six commands to one Mac took 1.9 s and now take 0.6 s. The shared connection's socket is in `~/.ssh` (`hangar-…`).
+- A recent failure with no runner fault and no step read yet now says "Job's own failure, not the runner", where it showed a dash.
+
 ## 0.1.34 - 2026-12-18
 
 - A Mac reached by IP address whose name could not be read is no longer listed as a separate Mac such as "user@192". It keeps the name it gave before, or shows its address. The wrong rows already saved are removed.
