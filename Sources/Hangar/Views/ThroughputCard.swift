@@ -8,14 +8,19 @@ struct ThroughputCard: View {
 
     let summary: Summary
 
+    /// These two are the most at once in the newest five minutes, so they are not called "now": the window's header and
+    /// Up next show the queue at this moment, and can rightly read 0 while a job waited a minute ago.
+    static let runningTitle = "Running, 5 min peak"
+    static let waitingTitle = "Waiting, 5 min peak"
+
     var body: some View {
         CollapsibleSection(.throughput, title: "Throughput · last 6 hours",
                            summary: .throughput(doneLastHour: summary.doneLastHour, failed6h: summary.failed6h), spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 tile("Done, last hour", number(summary.doneLastHour), help: "Jobs completed, whether they passed or failed")
                 tile("Failed, 6 hours", number(summary.failed6h), help: "Workflow runs with a failed job, each counted once")
-                tile("Running now", number(summary.runningNow), help: "The most jobs running at once in the newest five minutes")
-                tile("Waiting now", number(summary.waitingNow), help: "The most jobs waiting at once in the newest five minutes")
+                tile(Self.runningTitle, number(summary.runningNow), help: "The most jobs running at once in the newest five minutes")
+                tile(Self.waitingTitle, number(summary.waitingNow), help: "The most jobs waiting at once in the newest five minutes")
                 tile("Typical wait", summary.typicalWait ?? "—", help: "Today (UTC): each runner set's median wait, weighted by its runs")
             }
             Divider().overlay(Theme.line)
