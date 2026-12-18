@@ -639,6 +639,22 @@ final class UtilisationLogTests: XCTestCase {
         XCTAssertEqual(log.onDemandGroups, ["iMac · c-plain"])
     }
 
+    /// An older build named a Mac "user@192" when its name could not be read; those entries go.
+    func testEntriesUnderAnSSHTargetArePruned() {
+        var log = UtilisationLog()
+        log.record(at: base, runners: [], queueLength: 0, longestWait: 0, onDemand: ["me@192 · a", "iMac · a"])
+        XCTAssertEqual(log.onDemandMacs, ["iMac"])
+    }
+
+    func testAMacWhoseNameIsNotReadKeepsItsLastNameOrItsAddress() {
+        let ip = "me@192.168.4.24"
+        XCTAssertEqual(LiveBackend.label(probed: "iMac.local", hostname: "", cached: nil, target: ip), "iMac")
+        XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: "iMac", target: ip), "iMac")
+        XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: nil, target: ip), "192.168.4.24")
+        XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: nil, target: "me@mac-mini.local"), "mac-mini")
+        XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: nil, target: nil), "this Mac")
+    }
+
     func testAMacIdleForSixHoursIsNotListed() {
         var log = UtilisationLog()
         log.record(at: base, runners: [], queueLength: 0, longestWait: 0, onDemand: ["m4 · old"])

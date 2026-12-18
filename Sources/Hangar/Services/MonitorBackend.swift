@@ -121,7 +121,8 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
                         out.append(Machine(label: "", info: nil, snap: snap, native: true, host: h, profile: nil))
                     }
                     let probe = reached ? await hosts.hostProbe(h) : (memory: nil, name: nil)
-                    let label = h.isLocal ? "this Mac" : SnapshotParser.shortName(probe.name ?? (hostname.isEmpty ? (h.target ?? "") : hostname))
+                    let label = Self.label(probed: probe.name, hostname: hostname,
+                                           cached: h.target.flatMap { t in self.lock.withLock { self.labels[t] } }, target: h.target)
                     let committed = (vmsOrNil ?? [:]).values.filter(\.running).reduce(0) { $0 + $1.memoryGB }
                     var hostMemory = probe.memory
                     hostMemory?.vmCommittedGB = committed
@@ -275,6 +276,13 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
 
     /// The name a host goes by this poll. One that was not reached keeps its name from the last successful probe, else its
     /// configured entry.
+    /// A reached Mac's name: what it says, else the name it gave before, else the address it is reached by (never "user@192").
+    static func label(probed: String?, hostname: String, cached: String?, target: String?) -> String {
+        guard let target else { return "this Mac" }
+        if let name = probed ?? (hostname.isEmpty ? nil : hostname) { return SnapshotParser.shortName(name) }
+        return cached ?? SnapshotParser.shortName(LocalNetwork.hostName(fromTarget: target))
+    }
+
     static func reportedLabel(reached: Bool, label: String, target: String?, cached: String?) -> String {
         reached ? label : cached ?? target ?? "this Mac"
     }

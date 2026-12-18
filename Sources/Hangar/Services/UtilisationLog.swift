@@ -60,7 +60,8 @@ struct UtilisationLog: Codable, Equatable, Sendable {
         let oldest = Self.key(now.addingTimeInterval(-Self.retention))
         hours = hours.filter { $0.key >= oldest }.mapValues { b in
             var b = b
-            b.onDemand = b.onDemand?.filter { !$0.key.hasPrefix(Self.unknownMac) }
+            // A Mac named with "@" is an SSH target an older build shortened by mistake.
+            b.onDemand = b.onDemand?.filter { !$0.key.hasPrefix(Self.unknownMac) && !Self.mac($0.key).contains("@") }
             return b
         }
     }
