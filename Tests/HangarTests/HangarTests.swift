@@ -178,6 +178,22 @@ final class SnapshotParserTests: XCTestCase {
     }
 }
 
+final class SSHArgumentTests: XCTestCase {
+    /// One connection per Mac is kept open and shared, so a poll does not pay a new handshake for every command.
+    func testCommandsShareOneConnectionPerMac() {
+        let args = HostService.sshArguments(target: "me@mini.local", command: "true")
+        XCTAssertEqual(Array(args.suffix(3)), ["--", "me@mini.local", "true"])
+        for option in ["BatchMode=yes", "ConnectTimeout=5", "ControlMaster=auto", "ControlPersist=120", "ControlPath=~/.ssh/hangar-%C"] {
+            XCTAssertTrue(args.contains(option), option)
+        }
+    }
+    /// macOS refuses a socket path of 104 bytes or more; %C is 40 characters.
+    func testTheSocketPathFitsForALongUserName() {
+        let path = "/Users/" + String(repeating: "u", count: 32) + "/.ssh/hangar-" + String(repeating: "c", count: 40)
+        XCTAssertLessThan(path.utf8.count, 104)
+    }
+}
+
 final class StaleRuleTests: XCTestCase {
     func testHide() {
         let now = Date()
@@ -2557,7 +2573,7 @@ final class ThroughputTests: XCTestCase {
                                       steps: [.init(runId: 0, runner: "stack-1"): "never shown"]))
         XCTAssertEqual(s.failures.map(\.job), ["d", "c", "b", "a"])
         XCTAssertEqual(s.failures.map(\.more), [0, 0, 0, 0])
-        XCTAssertEqual(s.failures.map(\.detail), ["", "", "", ""])
+        XCTAssertEqual(s.failures.map(\.detail), Array(repeating: OrchestratorState.notTheRunner, count: 4))
     }
 
     // With the heartbeat at 09:19, the tile's six hours start with the 03:20 bucket: 340 minutes before 09:00.
@@ -2655,10 +2671,10 @@ final class ThroughputTests: XCTestCase {
     func testNoStepNameWhenNotSeen() throws {
         let steps: [RunnerJobKey: String] = [.init(runId: 7, runner: "stack-2"): "Other runner", .init(runId: 8, runner: "stack-1"): "Other run"]
         let s = try XCTUnwrap(summary([], failures: [failure("unit", run: 7, at: 1)], steps: steps))
-        XCTAssertEqual(s.failures.map(\.detail), [""])
+        XCTAssertEqual(s.failures.map(\.detail), [OrchestratorState.notTheRunner])
         // A later job of the run does not lend its step to the earliest one.
         let later = try XCTUnwrap(summary([], failures: [failure("unit", run: 7, at: 1), failure("report", run: 7, runner: "stack-2", at: 2)], steps: steps))
-        XCTAssertEqual(later.failures.map(\.detail), [""])
+        XCTAssertEqual(later.failures.map(\.detail), [OrchestratorState.notTheRunner])
     }
 
     func testFaultLabel() throws {

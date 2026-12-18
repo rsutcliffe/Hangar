@@ -360,6 +360,8 @@ extension OrchestratorState {
 
     static let bucketLength: TimeInterval = 300
 
+    static let notTheRunner = "Job's own failure, not the runner"
+
     static func faultLabel(_ fault: String?) -> String? {
         guard let fault, !fault.isEmpty else { return nil }
         return fault == "memory_kill" ? "Out of memory" : "Runner fault: \(fault.replacingOccurrences(of: "_", with: " "))"
@@ -415,6 +417,8 @@ extension OrchestratorState {
             if let id = first.runId, id != 0, let runner = first.runner, let step = failedSteps[RunnerJobKey(runId: id, runner: runner)] {
                 detail.append(step)
             }
+            // No fault seen by the orchestrator and no step read yet: still say whose failure it is, where a dash said nothing.
+            if detail.isEmpty { detail.append(Self.notTheRunner) }
             return Throughput.Entry(time: first.time, repo: first.repo ?? "", job: first.job ?? "",
                                     detail: detail.joined(separator: " · "), more: jobs.count - 1)
         }

@@ -191,8 +191,15 @@ actor HostService {
         .replacingOccurrences(of: "PSCMD", with: "ps -axo pid=,ppid=,time=")
 
     private func ssh(_ target: String, _ command: String, stdin: String? = nil, timeout: TimeInterval = 25) async throws -> String {
-        try await Shell.run("/usr/bin/ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", target, command],
-                            stdin: stdin, timeout: timeout)
+        try await Shell.run("/usr/bin/ssh", Self.sshArguments(target: target, command: command), stdin: stdin, timeout: timeout)
+    }
+
+    /// Each Mac's connection is kept open for two minutes and shared by every command (a new handshake costs about 0.4 s,
+    /// and a poll sends several commands to each Mac). The socket sits in ~/.ssh, which only the user can read; ssh opens a
+    /// new connection by itself when the shared one has gone.
+    static func sshArguments(target: String, command: String) -> [String] {
+        ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ControlMaster=auto", "-o", "ControlPersist=120",
+         "-o", "ControlPath=~/.ssh/hangar-%C", "--", target, command]
     }
 
     private func colimaBin() throws -> String {
