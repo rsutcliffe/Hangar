@@ -615,13 +615,13 @@ final class UtilisationLogTests: XCTestCase {
         XCTAssertEqual(UtilisationLog.onDemandAverage(hours.last!.bucket, group: "iMac · a-plain")!, 1.0, accuracy: 0.001)
         XCTAssertEqual(UtilisationLog.onDemandAverage(hours.last!.bucket, group: "mac-mini · b-stack")!, 1.0 / 3, accuracy: 0.001)
         XCTAssertEqual(log.onDemandGroups, ["iMac · a-plain", "mac-mini · b-stack"])
-        XCTAssertEqual(CapacityView.onDemandSummary(hours.map(\.bucket), group: "iMac · a-plain"), "average 1.0 running · peak 2 · recorded in 1 of 24 hours")
+        XCTAssertEqual(CapacityView.macSummary(hours.map(\.bucket), mac: "iMac"), "average 1.0 running · a-plain 100%")
     }
 
     func testAnHourRecordedBeforeOnDemandWasCountedIsNotZero() {
         var b = HourBucket(); b.total = ["a": 4]
         XCTAssertNil(UtilisationLog.onDemandAverage(b, group: "iMac · a-plain"))
-        XCTAssertEqual(CapacityView.onDemandSummary([b], group: "iMac · a-plain"), "not recorded")
+        XCTAssertEqual(CapacityView.macSummary([b], mac: "iMac"), "not recorded")
     }
 
     func testBusyOnDemandRunnersAreGroupedAndAnUnknownMacIsLeftOut() {
@@ -639,12 +639,20 @@ final class UtilisationLogTests: XCTestCase {
         XCTAssertEqual(log.onDemandGroups, ["iMac · c-plain"])
     }
 
-    func testAGroupIdleForSixHoursIsNotListed() {
+    func testAMacIdleForSixHoursIsNotListed() {
         var log = UtilisationLog()
-        log.record(at: base, runners: [], queueLength: 0, longestWait: 0, onDemand: ["iMac · old"])
+        log.record(at: base, runners: [], queueLength: 0, longestWait: 0, onDemand: ["m4 · old"])
         log.record(at: base + 3600, runners: [], queueLength: 0, longestWait: 0, onDemand: ["iMac · new"])
         let hours = log.recent(count: 24, now: base + 6 * 3600)
-        XCTAssertEqual(CapacityView.recentGroups(log.onDemandGroups, hours: hours), ["iMac · new"])
+        XCTAssertEqual(CapacityView.recentMacs(log.onDemandMacs, hours: hours), ["iMac"])
+    }
+
+    func testAMacsRowAddsUpItsQueuesAndNamesTheBusiest() {
+        var log = UtilisationLog()
+        log.record(at: base, runners: [], queueLength: 0, longestWait: 0, onDemand: ["iMac · a", "iMac · a", "iMac · b", "m4 · a"])
+        let bucket = log.recent(count: 1, now: base).last!.bucket
+        XCTAssertEqual(UtilisationLog.onDemandAverage(bucket, mac: "iMac"), 3)
+        XCTAssertEqual(CapacityView.macSummary([bucket], mac: "iMac"), "average 3.0 running · a 67% · b 33%")
     }
 
     func testLongestWaitKeepsTheJobAndTimeOfThatPeak() {
@@ -1304,10 +1312,15 @@ final class LocalNetworkTests: XCTestCase {
         let off = LocalNetwork.explain(target: "192.168.4.100", reason: "ssh: connect to host 192.168.4.100 port 22: Operation timed out")
         XCTAssertFalse(off.needsLocalNetwork); XCTAssertTrue(off.message.contains("Operation timed out"))
         let key = LocalNetwork.explain(target: "me@mac-mini.local", reason: "Permission denied (publickey)")
-        XCTAssertFalse(key.needsLocalNetwork); XCTAssertTrue(key.message.contains("Permission denied"))
+        XCTAssertFalse(key.needsLocalNetwork); XCTAssertTrue(key.message.contains("refused Hangar's SSH key"))
         let remote = LocalNetwork.explain(target: "build.example.com", reason: "No route to host")
         XCTAssertFalse(remote.needsLocalNetwork, "a public host is not governed by the Local Network permission")
         XCTAssertEqual(LocalNetwork.explain(target: "x", reason: "").message, "x unreachable")
+    }
+    func testARefusedKeySaysTheMacMayBeWaitingForItsDiskPassword() {
+        let p = LocalNetwork.explain(target: "me@mac-mini.local", reason: "me@mac-mini.local: Permission denied (publickey,password).")
+        XCTAssertFalse(p.needsLocalNetwork)
+        XCTAssertEqual(p.message, "mac-mini.local refused Hangar's SSH key. If it has just restarted, it is waiting for its disk password: unlock it over SSH, then log in at its desktop.")
     }
     func testSettingsLinkIsTheSystemPane() {
         XCTAssertEqual(LocalNetwork.settingsURL.scheme, "x-apple.systempreferences")
@@ -1798,6 +1811,23 @@ final class OnDemandFailureTests: XCTestCase {
 
 
 final class OrchestratorStateTests: XCTestCase {
+    func testALockedMacIsSaidOnTheCard() {
+        let now = Date(timeIntervalSince1970: 1_795_000_000)
+        let lost = OrchestratorState.Lost(mac: "m4", othersRespond: true, locked: true)
+        guard case .cannotReach("m4", let detail)? = OrchestratorCard.sections(state: nil, seen: true, otherVersion: false, lost: lost, now: now).first
+        else { return XCTFail("no cannot-reach line") }
+        XCTAssertTrue(detail.contains("unlock it over SSH"), detail)
+    }
+
+    func testOneFailedReadJustAfterLaunchIsNotCalledSilence() {
+        let start = Date(timeIntervalSince1970: 1_795_000_000)
+        func card(_ after: TimeInterval) -> [OrchestratorCard.Part] {
+            OrchestratorCard.sections(state: nil, seen: true, otherVersion: false, now: start.addingTimeInterval(after), startedAt: start)
+        }
+        XCTAssertEqual(card(10), [.reading])
+        XCTAssertEqual(card(OrchestratorState.staleAfter), [.notReporting("No heartbeat read since Hangar started")])
+    }
+
     /// state.json version 1 with every field the writer produces; all names are made up.
     static func fixture(heartbeat: String = "2026-11-26T09:15:00Z") -> String {
         """
@@ -2769,6 +2799,16 @@ final class PriorityRuleTests: XCTestCase {
         XCTAssertEqual(status(state(), .some("web"), ago: 301), .off, "an old failure is dropped")
     }
 
+    /// The write is reported as failed but the orchestrator already shows exactly what was asked, so there is nothing to say.
+    func testASendErrorClearsOnceTheReportMatchesTheAsk() {
+        let asked = now.addingTimeInterval(-30)
+        var s = state()
+        s.priority = .init(repo: "web", until: asked.addingTimeInterval(PriorityRule.duration))
+        XCTAssertEqual(PriorityRule.status(state: s, asked: PriorityAsk(repo: "web", since: asked), writeError: "timed out", now: now),
+                       .on(repo: "web", until: asked.addingTimeInterval(PriorityRule.duration)))
+        XCTAssertEqual(PriorityRule.status(state: state(), asked: PriorityAsk(repo: nil, since: asked), writeError: "timed out", now: now), .off)
+    }
+
     func testTheFileSaysWhoAndForTwoHours() {
         XCTAssertEqual(PriorityRule.file(repo: "web", now: Date(timeIntervalSince1970: 1_795_000_000)),
                        "{\"repo\":\"web\",\"until\":\"2026-11-18T13:06:40Z\"}\n")
@@ -3020,6 +3060,7 @@ final class PauseRuleTests: XCTestCase {
                        [.failed(host: "mini", message: "The orchestrator has not confirmed the choice for mini. It reports it taking jobs.", paused: false)])
         XCTAssertEqual(lines(paused, ask(nil, ago: 5), error: "Permission denied"),
                        [.failed(host: "mini", message: "Could not send the choice for mini: Permission denied. The orchestrator reports it paused.", paused: true)])
+        XCTAssertEqual(lines(state(), ask(nil, ago: 5), error: "timed out"), [], "it is resumed, so the failed send no longer matters")
         XCTAssertEqual(lines(paused, ask(nil, ago: 600)), [.paused(host: "mini", until: now.addingTimeInterval(3600))], "an old ask is forgotten")
         XCTAssertEqual(lines(state(heartbeatAgo: 3600)), [], "a stale report pauses nothing on screen")
     }

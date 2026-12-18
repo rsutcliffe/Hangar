@@ -2,11 +2,15 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
-## 0.1.32 - 2026-12-18
+## 0.1.33 - 2026-12-18
 
-- The Capacity window no longer collects rows. An on-demand row (one Mac and job queue) is listed only if it had a job in the last 6 hours; its bars still cover 24 hours.
+- The Capacity window shows one on-demand row per Mac, with a line naming its busiest job queues. A Mac is listed only if it had a job in the last 6 hours; its bars still cover 24 hours.
 - Jobs on a runner not yet matched to a Mac are no longer counted, so the "Mac not known" rows are gone.
 - Capacity history older than 24 hours is deleted. It was kept for 8 days but never shown.
+- A Mac that refuses Hangar's SSH key is now said to be possibly waiting for its disk password, with what to do, in the warning and on the Orchestrator card.
+- Just after launch the Orchestrator card says it is reading the state, instead of "not reporting" after one failed read.
+- A "Could not send the choice" line clears once the orchestrator shows what was asked.
+- The orchestrator's events for runs that were stuck in the queue are worded plainly.
 
 ## 0.1.31 - 2026-12-12
 

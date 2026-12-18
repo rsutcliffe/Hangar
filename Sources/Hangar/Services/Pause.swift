@@ -105,10 +105,10 @@ enum PauseRule {
             let shown: PauseStatus? = said[host].map { .paused(host: host, until: $0.until) }
             guard let ask = asks[host], now.timeIntervalSince(ask.since) < forgetAfter else { return shown }
             let says = said[host] == nil ? "taking jobs" : "paused"
+            if confirms(state, ask, now: now) { return shown }
             if let error = writeErrors[host] {
                 return .failed(host: host, message: "Could not send the choice for \(host): \(error). The orchestrator reports it \(says).", paused: said[host] != nil)
             }
-            if confirms(state, ask, now: now) { return shown }
             if now.timeIntervalSince(ask.since) >= confirmWithin {
                 return .failed(host: host, message: "The orchestrator has not confirmed the choice for \(host). It reports it \(says).", paused: said[host] != nil)
             }

@@ -86,6 +86,17 @@ struct UtilisationLog: Codable, Equatable, Sendable {
         return Double(b.onDemand?[group]?.sum ?? 0) / Double(polls)
     }
 
+    /// The Macs with on-demand jobs in the history, from the "Mac · set" keys.
+    var onDemandMacs: [String] { Array(Set(onDemandGroups.map(Self.mac))).sorted() }
+
+    static func mac(_ group: String) -> String { group.components(separatedBy: " · ").first ?? group }
+
+    /// Average jobs running on the Mac during the hour, over all its queues; nil if on-demand jobs were not counted then.
+    static func onDemandAverage(_ b: HourBucket?, mac: String) -> Double? {
+        guard let b, let polls = b.onDemandPolls, polls > 0 else { return nil }
+        return Double(b.onDemand?.filter { Self.mac($0.key) == mac }.map(\.value.sum).reduce(0, +) ?? 0) / Double(polls)
+    }
+
     /// One "Mac · set" entry for each on-demand runner that is running a job on a known Mac.
     static func onDemandKeys(_ runners: [OnDemandRunner]) -> [String] {
         runners.filter { $0.busy || $0.job != nil }.compactMap { r in r.host.map { "\($0) · \(r.set)" } }

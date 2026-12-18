@@ -38,8 +38,15 @@ enum LocalNetwork {
             return Problem(message: "Can't reach \(host). If macOS has not asked yet, allow Hangar under Local Network: it needs that to reach your other Macs.",
                            needsLocalNetwork: true)
         }
+        if refusedKey(reason) {
+            return Problem(message: "\(host) refused Hangar's SSH key. If it has just restarted, it is waiting for its disk password: unlock it over SSH, then log in at its desktop.",
+                           needsLocalNetwork: false)
+        }
         return Problem(message: raw, needsLocalNetwork: false)
     }
+
+    /// A Mac at its FileVault screen answers SSH and refuses the key; so does a key that was never installed.
+    static func refusedKey(_ reason: String) -> Bool { reason.contains("Permission denied (publickey") }
 
     /// One brief connection to an SSH host's port so the permission prompt appears now, not after the first failed poll.
     /// Result is ignored; it returns as soon as the attempt succeeds, fails, or three seconds pass.
