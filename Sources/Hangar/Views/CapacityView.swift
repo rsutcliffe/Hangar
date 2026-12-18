@@ -14,11 +14,11 @@ struct CapacityView: View {
     private var content: some View {
         let hours = store.utilisation.recent(count: 24, now: Date())
         let rows = Self.split(store.utilisation.runnerIDs.filter { Self.lastSeen($0, hours: hours) != nil }, hours: hours)
-        let groups = store.utilisation.onDemandGroups.filter { g in hours.contains { $0.bucket?.onDemand?[g] != nil } }
+        let groups = Self.recentGroups(store.utilisation.onDemandGroups, hours: hours)
         return VStack(alignment: .leading, spacing: 14) {
             Text("Capacity · last 24 hours").font(.system(size: 13, weight: .semibold))
             if hours.allSatisfy({ $0.bucket == nil }) {
-                Text("Nothing recorded yet. Hangar records one reading per poll and keeps 8 days.")
+                Text("Nothing recorded yet. Hangar records one reading per poll and keeps 24 hours.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
             } else {
                 onDemandSection(groups, hours: hours)
@@ -64,7 +64,7 @@ struct CapacityView: View {
         // One scale for every group, so bar heights can be compared between them.
         let top = max(1, groups.flatMap { g in hours.compactMap { UtilisationLog.onDemandAverage($0.bucket, group: g) } }.max() ?? 1)
         sectionTitle("On-demand runners",
-                     note: groups.isEmpty ? "No on-demand jobs recorded. Hangar counts them from version 0.1.21, while it is open."
+                     note: groups.isEmpty ? "No on-demand jobs in the last 6 hours. Hangar counts them while it is open."
                                           : "Bars: average jobs running in each hour, by Mac and job queue. A full bar is \(String(format: "%.1f", top)) jobs.")
         ForEach(groups, id: \.self) { group in
             VStack(alignment: .leading, spacing: 4) {
@@ -119,6 +119,11 @@ struct CapacityView: View {
         let recent = hours[max(0, latest - 1)...latest]
         let current = ids.filter { id in recent.contains { $0.bucket?.total[id] != nil } }
         return (current, ids.filter { !current.contains($0) })
+    }
+
+    /// The groups with a job in the last 6 hours. A listed group's bars still cover all the hours.
+    static func recentGroups(_ groups: [String], hours: [(hour: Date, bucket: HourBucket?)]) -> [String] {
+        groups.filter { g in hours.suffix(6).contains { $0.bucket?.onDemand?[g] != nil } }
     }
 
     static func lastSeen(_ id: String, hours: [(hour: Date, bucket: HourBucket?)]) -> Date? {

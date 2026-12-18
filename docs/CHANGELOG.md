@@ -2,6 +2,12 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.1.32 - 2026-12-18
+
+- The Capacity window no longer collects rows. An on-demand row (one Mac and job queue) is listed only if it had a job in the last 6 hours; its bars still cover 24 hours.
+- Jobs on a runner not yet matched to a Mac are no longer counted, so the "Mac not known" rows are gone.
+- Capacity history older than 24 hours is deleted. It was kept for 8 days but never shown.
+
 ## 0.1.31 - 2026-12-12
 
 - A Mac can be taken out of CI for a while, to use it for other work. The Orchestrator section's header has a "Pause a Mac" menu, there whether or not the section is collapsed. "Pause" sends the Mac no new job, lets the jobs running there finish, then stops its VM. "Pause now" stops its jobs and runs them again on another Mac; it asks first, because a cancelled run also restarts its jobs on other Macs. Each lasts 2 hours, until 07:00, or until you resume it.

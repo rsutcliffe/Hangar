@@ -542,14 +542,14 @@ final class UtilisationLogTests: XCTestCase {
         XCTAssertEqual(r.map { $0.bucket != nil }, [true, false, false, true])
         XCTAssertEqual(r.count, 4)
     }
-    func testRetentionDropsAnythingOlderThanEightDays() {
+    func testRetentionDropsAnythingOlderThanADay() {
         var log = UtilisationLog()
         log.record(at: base, runners: [("a", true)], queueLength: 1, longestWait: 1)
-        log.record(at: base + 9 * 86_400, runners: [("a", true)], queueLength: 1, longestWait: 1)
+        log.record(at: base + 26 * 3600, runners: [("a", true)], queueLength: 1, longestWait: 1)
         XCTAssertEqual(log.hours.count, 1)
         var kept = UtilisationLog()
         kept.record(at: base, runners: [("a", true)], queueLength: 1, longestWait: 1)
-        kept.record(at: base + 7 * 86_400, runners: [("a", true)], queueLength: 1, longestWait: 1)
+        kept.record(at: base + 23 * 3600, runners: [("a", true)], queueLength: 1, longestWait: 1)
         XCTAssertEqual(kept.hours.count, 2)
     }
     func testJSONRoundTripAndMissingFile() throws {
@@ -624,11 +624,27 @@ final class UtilisationLogTests: XCTestCase {
         XCTAssertEqual(CapacityView.onDemandSummary([b], group: "iMac · a-plain"), "not recorded")
     }
 
-    func testBusyOnDemandRunnersAreGroupedWithAnUnknownMacNamed() {
+    func testBusyOnDemandRunnersAreGroupedAndAnUnknownMacIsLeftOut() {
         let runners = [OnDemandRunner(name: "x-plain-1795691053763142000", repo: "r", set: "x-plain", busy: true, job: nil, host: "iMac"),
                        OnDemandRunner(name: "x-plain-1795691053763142001", repo: "r", set: "x-plain", busy: false, job: nil, host: "iMac"),
                        OnDemandRunner(name: "y-stack-1795691053763142002", repo: "r", set: "y-stack", busy: true, job: nil, host: nil)]
-        XCTAssertEqual(UtilisationLog.onDemandKeys(runners), ["iMac · x-plain", "Mac not known · y-stack"])
+        XCTAssertEqual(UtilisationLog.onDemandKeys(runners), ["iMac · x-plain"])
+    }
+
+    func testHistoryOlderThanADayAndUnknownMacEntriesArePruned() {
+        var log = UtilisationLog()
+        log.record(at: base, runners: [], queueLength: 0, longestWait: 0, onDemand: ["iMac · a-plain"])
+        log.record(at: base + 25 * 3600, runners: [], queueLength: 0, longestWait: 0, onDemand: ["Mac not known · b-plain", "iMac · c-plain"])
+        XCTAssertEqual(log.hours.count, 1)
+        XCTAssertEqual(log.onDemandGroups, ["iMac · c-plain"])
+    }
+
+    func testAGroupIdleForSixHoursIsNotListed() {
+        var log = UtilisationLog()
+        log.record(at: base, runners: [], queueLength: 0, longestWait: 0, onDemand: ["iMac · old"])
+        log.record(at: base + 3600, runners: [], queueLength: 0, longestWait: 0, onDemand: ["iMac · new"])
+        let hours = log.recent(count: 24, now: base + 6 * 3600)
+        XCTAssertEqual(CapacityView.recentGroups(log.onDemandGroups, hours: hours), ["iMac · new"])
     }
 
     func testLongestWaitKeepsTheJobAndTimeOfThatPeak() {
