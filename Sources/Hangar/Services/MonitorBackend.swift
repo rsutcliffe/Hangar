@@ -143,7 +143,8 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
                     for p in SnapshotParser.orchestratorProfiles(in: vmsOrNil ?? [:]) {
                         for n in await hosts.onDemandNames(h, profile: p) { here[n] = label }
                     }
-                    return (out, warning, down, here, OrchestratorState.Read(target: h.target ?? "local", host: reported, text: await stateText, reached: reached))
+                    return (out, warning, down, here, OrchestratorState.Read(target: h.target ?? "local", host: reported, text: await stateText, reached: reached,
+                                                               locked: !reached && LocalNetwork.refusedKey(why)))
                 }
             }
             for await (m, w, down, here, state) in group {

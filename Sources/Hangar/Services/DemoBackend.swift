@@ -3,7 +3,7 @@ import Foundation
 /// Scripted data mirroring the prototype so the UI can be checked with no token or VMs.
 /// Enabled with the `--demo` launch argument.
 final class DemoBackend: MonitorBackend, @unchecked Sendable {
-    enum Scenario: String { case stalled, failed, unreachable, offline, permission, pressure }
+    enum Scenario: String { case stalled, failed, unreachable, offline, permission, pressure, locked }
     let scenario: Scenario
     private let lock = NSLock()
     private var restarted: [String: Date] = [:]
@@ -39,13 +39,13 @@ final class DemoBackend: MonitorBackend, @unchecked Sendable {
         }
         let wob = Double(Int(now.timeIntervalSince(t0)) % 7)
         // In the unreachable scenario the second host drops out after 10 seconds, as if its SSH connection failed.
-        let hostDown = scenario == .unreachable && now.timeIntervalSince(t0) > 10
-        var runners = [obs("arm-01", .arm64, 4, 8, busy: true, job: a1, cpu: 72 + wob, used: 5.1, ended: nil, host: scenario == .unreachable ? "this Mac" : "")]
+        let hostDown = (scenario == .unreachable || scenario == .locked) && now.timeIntervalSince(t0) > 10
+        var runners = [obs("arm-01", .arm64, 4, 8, busy: true, job: a1, cpu: 72 + wob, used: 5.1, ended: nil, host: (scenario == .unreachable || scenario == .locked) ? "this Mac" : "")]
         if !hostDown {
             runners += [
-                obs("arm-02", .arm64, 4, 8, busy: true, job: a2, cpu: scenario == .failed ? 66 : 2, used: 6.8, ended: nil, host: scenario == .unreachable ? "mac-mini" : ""),
+                obs("arm-02", .arm64, 4, 8, busy: true, job: a2, cpu: scenario == .failed ? 66 : 2, used: 6.8, ended: nil, host: (scenario == .unreachable || scenario == .locked) ? "mac-mini" : ""),
                 // In the offline scenario this runner's listener stops responding after 10 seconds, like a crash.
-                obs("x86-01", .x86, 2, 4, busy: false, job: nil, cpu: 1, used: 1.2, ended: 180, host: scenario == .unreachable ? "mac-mini" : "",
+                obs("x86-01", .x86, 2, 4, busy: false, job: nil, cpu: 1, used: 1.2, ended: 180, host: (scenario == .unreachable || scenario == .locked) ? "mac-mini" : "",
                     up: !(scenario == .offline && now.timeIntervalSince(t0) > 10)),
             ]
         }
@@ -72,9 +72,10 @@ final class DemoBackend: MonitorBackend, @unchecked Sendable {
             snap.warnings = [p.message]; snap.needsLocalNetwork = p.needsLocalNetwork
             snap.latestApp = AppRelease(version: "0.2.0", name: "Hangar 0.2.0", url: URL(string: "https://github.com/rsutcliffe/Hangar/releases")!)
         }
-        if scenario == .unreachable {
+        if (scenario == .unreachable || scenario == .locked) {
             snap.tokenExpiry = now.addingTimeInterval(9 * 86_400)
-            if hostDown { snap.unreachable = ["mac-mini"]; snap.warnings = ["mac-mini unreachable (ssh: connect to host mac-mini port 22: Operation timed out)"] }
+            if hostDown { snap.unreachable = ["mac-mini"]; snap.warnings = [LocalNetwork.explain(target: "mac-mini", reason: scenario == .locked ? "mac-mini: Permission denied (publickey)."
+                                                        : "ssh: connect to host mac-mini port 22: Operation timed out").message] }
         }
         snap.orchestrator = demoState(now: now)
         snap.orchestratorSeenOn = "mac-mini"

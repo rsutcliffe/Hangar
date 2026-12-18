@@ -14,14 +14,14 @@ struct CapacityView: View {
     private var content: some View {
         let hours = store.utilisation.recent(count: 24, now: Date())
         let rows = Self.split(store.utilisation.runnerIDs.filter { Self.lastSeen($0, hours: hours) != nil }, hours: hours)
-        let groups = store.utilisation.onDemandGroups.filter { g in hours.contains { $0.bucket?.onDemand?[g] != nil } }
+        let macs = Self.recentMacs(store.utilisation.onDemandMacs, hours: hours)
         return VStack(alignment: .leading, spacing: 14) {
             Text("Capacity · last 24 hours").font(.system(size: 13, weight: .semibold))
             if hours.allSatisfy({ $0.bucket == nil }) {
-                Text("Nothing recorded yet. Hangar records one reading per poll and keeps 8 days.")
+                Text("Nothing recorded yet. Hangar records one reading per poll and keeps 24 hours.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
             } else {
-                onDemandSection(groups, hours: hours)
+                onDemandSection(macs, hours: hours)
                 if !rows.current.isEmpty {
                     sectionTitle("Runners on your Macs", note: "A thin line: seen, not busy. Blank: no reading.")
                     ForEach(rows.current, id: \.self) { runnerRow($0, hours: hours, lastSeen: nil) }
@@ -60,17 +60,18 @@ struct CapacityView: View {
     }
 
     @ViewBuilder
-    private func onDemandSection(_ groups: [String], hours: [(hour: Date, bucket: HourBucket?)]) -> some View {
-        // One scale for every group, so bar heights can be compared between them.
-        let top = max(1, groups.flatMap { g in hours.compactMap { UtilisationLog.onDemandAverage($0.bucket, group: g) } }.max() ?? 1)
+    private func onDemandSection(_ macs: [String], hours: [(hour: Date, bucket: HourBucket?)]) -> some View {
+        // One scale for every Mac, so bar heights can be compared between them.
+        let top = max(1, macs.flatMap { m in hours.compactMap { UtilisationLog.onDemandAverage($0.bucket, mac: m) } }.max() ?? 1)
         sectionTitle("On-demand runners",
-                     note: groups.isEmpty ? "No on-demand jobs recorded. Hangar counts them from version 0.1.21, while it is open."
-                                          : "Bars: average jobs running in each hour, by Mac and job queue. A full bar is \(String(format: "%.1f", top)) jobs.")
-        ForEach(groups, id: \.self) { group in
+                     note: macs.isEmpty ? "No on-demand jobs in the last 6 hours. Hangar counts them while it is open."
+                                        : "Bars: average jobs running in each hour, by Mac. A full bar is \(String(format: "%.1f", top)) jobs.")
+        ForEach(macs, id: \.self) { mac in
             VStack(alignment: .leading, spacing: 4) {
-                Text(group).font(.system(size: 12, weight: .semibold))
-                Text(Self.onDemandSummary(hours.map(\.bucket), group: group)).font(.system(size: 11)).foregroundStyle(Theme.muted).monospacedDigit()
-                HourBars(values: hours.map { UtilisationLog.onDemandAverage($0.bucket, group: group).map { $0 / top } }, color: Theme.running)
+                Text(mac).font(.system(size: 12, weight: .semibold))
+                Text(Self.macSummary(hours.map(\.bucket), mac: mac)).font(.system(size: 11)).foregroundStyle(Theme.muted).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                HourBars(values: hours.map { UtilisationLog.onDemandAverage($0.bucket, mac: mac).map { $0 / top } }, color: Theme.running)
             }
         }
     }
@@ -121,17 +122,28 @@ struct CapacityView: View {
         return (current, ids.filter { !current.contains($0) })
     }
 
+    /// The Macs with a job in the last 6 hours. A listed Mac's bars still cover all the hours.
+    static func recentMacs(_ macs: [String], hours: [(hour: Date, bucket: HourBucket?)]) -> [String] {
+        macs.filter { m in hours.suffix(6).contains { $0.bucket?.onDemand?.keys.contains { UtilisationLog.mac($0) == m } == true } }
+    }
+
     static func lastSeen(_ id: String, hours: [(hour: Date, bucket: HourBucket?)]) -> Date? {
         hours.last { $0.bucket?.total[id] != nil }?.hour
     }
 
-    static func onDemandSummary(_ hours: [HourBucket?], group: String) -> String {
+    /// The Mac's average over the hours counted, and its three busiest queues with their share of its jobs.
+    static func macSummary(_ hours: [HourBucket?], mac: String) -> String {
         let counted = hours.compactMap { $0 }.filter { ($0.onDemandPolls ?? 0) > 0 }
         let polls = counted.compactMap(\.onDemandPolls).reduce(0, +)
         guard polls > 0 else { return "not recorded" }
-        let sum = counted.compactMap { $0.onDemand?[group]?.sum }.reduce(0, +)
-        let peak = counted.compactMap { $0.onDemand?[group]?.peak }.max() ?? 0
-        return "average \(String(format: "%.1f", Double(sum) / Double(polls))) running · peak \(peak) · recorded in \(counted.count) of \(hours.count) hours"
+        var queues: [String: Int] = [:]
+        for (key, group) in counted.flatMap({ $0.onDemand ?? [:] }) where UtilisationLog.mac(key) == mac {
+            queues[key.components(separatedBy: " · ").dropFirst().joined(separator: " · "), default: 0] += group.sum
+        }
+        let sum = queues.values.reduce(0, +)
+        let shares = queues.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(3)
+            .map { "\($0.key) \(Int((Double($0.value) / Double(max(sum, 1)) * 100).rounded()))%" }
+        return (["average \(String(format: "%.1f", Double(sum) / Double(polls))) running"] + shares).joined(separator: " · ")
     }
 
     /// "62% busy" over the hours the runner was observed, and how many hours those were.

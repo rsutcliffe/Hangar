@@ -57,7 +57,10 @@ enum PriorityRule {
         let shown: PriorityStatus = reported(state, now: now).map { .on(repo: $0.repo, until: $0.until) } ?? .off
         guard let asked, now.timeIntervalSince(asked.since) < forgetAfter else { return shown }
         let says = reported(state, now: now).map { "\($0.repo) first" } ?? "no priority"
-        if let writeError { return .failed("Could not send the choice: \(writeError). The orchestrator reports \(says).") }
+        // A failed send matters only while the report differs from the ask, the end time included: a failed renewal is still said.
+        let applied = confirms(state, asked.repo, now: now) && (asked.repo == nil
+            || reported(state, now: now).map { abs($0.until.timeIntervalSince(asked.since.addingTimeInterval(duration))) < 1.5 } == true)
+        if let writeError, !applied { return .failed("Could not send the choice: \(writeError). The orchestrator reports \(says).") }
         if confirms(state, asked.repo, now: now) { return shown }
         if now.timeIntervalSince(asked.since) >= confirmWithin { return .failed("The orchestrator has not confirmed it. It reports \(says).") }
         return .asking(repo: asked.repo, since: asked.since)

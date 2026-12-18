@@ -25,7 +25,7 @@ struct MonitorWindow: View {
                     // progress must not be the part that scrolls out of sight.
                     let orchestrator = OrchestratorCard.sections(state: store.orchestrator, seen: store.orchestratorSeen,
                                                                  otherVersion: store.orchestratorOtherVersion, lost: store.orchestratorLost,
-                                                                 now: ctx.date)
+                                                                 now: ctx.date, startedAt: store.startedAt)
                     ForEach(store.pauseLines(now: ctx.date), id: \.host) { line in
                         PauseLine(status: line, now: ctx.date) { Task { await store.choosePause(line.host, entry: nil) } }
                     }

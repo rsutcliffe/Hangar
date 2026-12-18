@@ -20,9 +20,10 @@ struct HourBucket: Codable, Equatable, Sendable {
     var onDemand: [String: GroupUse]? = nil     // "Mac · set" -> jobs running
 }
 
-/// Hourly utilisation history for the Capacity window, kept on disk for 8 days.
+/// Hourly utilisation history for the Capacity window, kept on disk for 24 hours, which is all the window shows.
 struct UtilisationLog: Codable, Equatable, Sendable {
-    static let retention: TimeInterval = 8 * 24 * 3600
+    static let retention: TimeInterval = 24 * 3600
+    private static let unknownMac = "Mac not known · "   // no longer recorded; pruned from older histories
 
     private(set) var hours: [Int: HourBucket] = [:]     // key: hours since 1970-01-01 UTC
 
@@ -57,7 +58,11 @@ struct UtilisationLog: Codable, Equatable, Sendable {
 
     mutating func prune(now: Date) {
         let oldest = Self.key(now.addingTimeInterval(-Self.retention))
-        hours = hours.filter { $0.key >= oldest }
+        hours = hours.filter { $0.key >= oldest }.mapValues { b in
+            var b = b
+            b.onDemand = b.onDemand?.filter { !$0.key.hasPrefix(Self.unknownMac) }
+            return b
+        }
     }
 
     /// The last `count` hours ending at `now`, oldest first; hours with no data are nil.
@@ -81,9 +86,20 @@ struct UtilisationLog: Codable, Equatable, Sendable {
         return Double(b.onDemand?[group]?.sum ?? 0) / Double(polls)
     }
 
-    /// One "Mac · set" entry for each on-demand runner that is running a job.
+    /// The Macs with on-demand jobs in the history, from the "Mac · set" keys.
+    var onDemandMacs: [String] { Array(Set(onDemandGroups.map(Self.mac))).sorted() }
+
+    static func mac(_ group: String) -> String { group.components(separatedBy: " · ").first ?? group }
+
+    /// Average jobs running on the Mac during the hour, over all its queues; nil if on-demand jobs were not counted then.
+    static func onDemandAverage(_ b: HourBucket?, mac: String) -> Double? {
+        guard let b, let polls = b.onDemandPolls, polls > 0 else { return nil }
+        return Double(b.onDemand?.filter { Self.mac($0.key) == mac }.map(\.value.sum).reduce(0, +) ?? 0) / Double(polls)
+    }
+
+    /// One "Mac · set" entry for each on-demand runner that is running a job on a known Mac.
     static func onDemandKeys(_ runners: [OnDemandRunner]) -> [String] {
-        runners.filter { $0.busy || $0.job != nil }.map { "\($0.host ?? "Mac not known") · \($0.set)" }
+        runners.filter { $0.busy || $0.job != nil }.compactMap { r in r.host.map { "\($0) · \(r.set)" } }
     }
 
     var onDemandGroups: [String] { Array(Set(hours.values.flatMap { $0.onDemand.map { Array($0.keys) } ?? [] })).sorted() }

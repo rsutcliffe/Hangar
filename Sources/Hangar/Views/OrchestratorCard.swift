@@ -12,6 +12,8 @@ struct OrchestratorCard: View {
     }
 
     enum Part: Equatable {
+        /// Nothing read yet, and too soon after launch to say the orchestrator is silent.
+        case reading
         case notReporting(String)
         /// The Mac's name and the same detail line.
         case cannotReach(String, String)
@@ -40,13 +42,16 @@ struct OrchestratorCard: View {
 
     /// The card's contents from top to bottom; empty when there is no card (no state, and none ever seen).
     nonisolated static func sections(state: OrchestratorState?, seen: Bool, otherVersion: Bool, lost: OrchestratorState.Lost? = nil,
-                                     now: Date) -> [Part] {
+                                     now: Date, startedAt: Date? = nil) -> [Part] {
         func age(_ date: Date?) -> String { date.map { Format.duration(now.timeIntervalSince($0)) } ?? "" }
         guard let state, !state.isStale(now: now) else {
             if otherVersion { return [.needsUpdate] }
             guard state != nil || seen else { return [] }
+            // One failed read at launch is not silence: a held state is allowed this long before it counts as stale.
+            if state == nil, lost == nil, let startedAt, now.timeIntervalSince(startedAt) < OrchestratorState.staleAfter { return [.reading] }
             let detail = state.map { "Last heartbeat \(age($0.heartbeat)) ago" } ?? "No heartbeat read since Hangar started"
-            return [lost.map { .cannotReach($0.mac, detail) } ?? .notReporting(detail)]
+            let unlock = " It refused Hangar's SSH key: if it has just restarted, unlock it over SSH, then log in at its desktop."
+            return [lost.map { .cannotReach($0.mac, $0.locked ? detail + "." + unlock : detail) } ?? .notReporting(detail)]
         }
         let problems = (state.problems ?? []).map {
             Row(host: $0.host ?? "", text: $0.cardLine, age: age($0.since), detail: $0.cardLine.contains($0.summary) ? "" : $0.summary)
@@ -71,7 +76,8 @@ struct OrchestratorCard: View {
                       "problem_closed": "Problem closed", "memory_kill": "Memory kill",
                       "priority_on": "Priority on", "priority_off": "Priority off", "vm_recovered": "Frozen VM restarted",
                       "host_paused": "Paused for CI", "host_resumed": "Taking CI jobs again", "pause_cancelled": "Runs cancelled to move them",
-                      "pause_rerun": "Runs started again on another Mac", "pause_rerun_failed": "Not run again"]
+                      "pause_rerun": "Runs started again on another Mac", "pause_rerun_failed": "Not run again",
+                      "stuck_run_rerun": "Stuck runs started again", "stuck_run_rerun_failed": "Stuck run not started again"]
         let label = event.kind.nonEmpty.map { labels[$0] ?? $0.replacingOccurrences(of: "_", with: " ") } ?? "Event"
         return event.text.nonEmpty.map { "\(label): \($0)" } ?? label
     }
@@ -161,6 +167,8 @@ struct OrchestratorCard: View {
 
     @ViewBuilder private func section(_ part: Part) -> some View {
         switch part {
+        case .reading:
+            Text("Reading the orchestrator's state…").font(.system(size: 12)).foregroundStyle(Theme.muted)
         case .notReporting(let detail):
             silent("Orchestrator not reporting", detail)
         case .cannotReach(let mac, let detail):

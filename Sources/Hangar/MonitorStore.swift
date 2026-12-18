@@ -28,7 +28,7 @@ final class MonitorStore {
     /// How often the orchestrator's file alone is read while a choice is unconfirmed. A test sets it short.
     var priorityReadInterval: TimeInterval = 5
     private var orchestratorAnnouncer = OrchestratorAnnouncer()
-    private let startedAt = Date()
+    let startedAt = Date()
     private(set) var lastUpdated: Date?
     private(set) var errorMessage: String?
     private(set) var notificationsOff = false

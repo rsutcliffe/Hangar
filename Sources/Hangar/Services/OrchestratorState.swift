@@ -205,6 +205,8 @@ extension OrchestratorState {
         var text: String?
         /// The host's probe worked this poll, which is what keeps it out of the unreachable warnings.
         var reached = true
+        /// The probe was refused the SSH key, as a Mac waiting for its disk password does.
+        var locked = false
 
         /// Something came back from the Mac, so the orchestrator's Mac is not one that cannot be reached. Another Mac
         /// counts as responding only by its probe (`reached`).
@@ -216,6 +218,7 @@ extension OrchestratorState {
         var mac: String
         /// Another remote Mac was reached, so it is not that this Mac is cut off from all of them.
         var othersRespond: Bool
+        var locked = false
     }
 
     /// The last good state since launch and the host that supplied it.
@@ -251,7 +254,8 @@ extension OrchestratorState {
             let supplier = reads.first { $0.target == next.target }
             next.lost = supplier.flatMap { s in
                 s.answered || HostSpec(s.target).isLocal ? nil
-                    : Lost(mac: next.host ?? s.host, othersRespond: reads.contains { $0.reached && !HostSpec($0.target).isLocal })
+                    : Lost(mac: next.host ?? s.host, othersRespond: reads.contains { $0.reached && !HostSpec($0.target).isLocal },
+                           locked: s.locked)
             }
             return next
         }
