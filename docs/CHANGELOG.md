@@ -2,6 +2,10 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.1.34 - 2026-12-18
+
+- A Mac reached by IP address whose name could not be read is no longer listed as a separate Mac such as "user@192". It keeps the name it gave before, or shows its address. The wrong rows already saved are removed.
+
 ## 0.1.33 - 2026-12-18
 
 - The Capacity window shows one on-demand row per Mac, with a line naming its busiest job queues. A Mac is listed only if it had a job in the last 6 hours; its bars still cover 24 hours.

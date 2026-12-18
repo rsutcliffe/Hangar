@@ -130,7 +130,10 @@ enum SnapshotParser {
     }
 
     /// "mac-mini.local" -> "mac-mini".
-    static func shortName(_ h: String) -> String { h.split(separator: ".").first.map(String.init) ?? h }
+    static func shortName(_ h: String) -> String {
+        if h.allSatisfy({ $0.isNumber || $0 == "." }) { return h }     // an IPv4 address is kept whole
+        return h.split(separator: ".").first.map(String.init) ?? h
+    }
 }
 
 /// Runs commands on this Mac or over SSH (key auth only; BatchMode never prompts for a password).
