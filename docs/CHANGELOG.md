@@ -2,6 +2,10 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.1.36 - 2026-12-18
+
+- Throughput's "Running now" and "Waiting now" are renamed "Running, 5 min peak" and "Waiting, 5 min peak", which is what they count. Called "now", they could disagree with the header's live "queued" figure.
+
 ## 0.1.35 - 2026-12-18
 
 - Hangar reads your other Macs faster. It keeps one SSH connection to each Mac open for two minutes and shares it between commands, where it opened a new one for every command. Six commands to one Mac took 1.9 s and now take 0.6 s. The shared connection's socket is in `~/.ssh` (`hangar-…`).

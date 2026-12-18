@@ -178,6 +178,16 @@ final class SnapshotParserTests: XCTestCase {
     }
 }
 
+final class ThroughputTitleTests: XCTestCase {
+    /// A five-minute peak called "now" contradicted the header's live queue count.
+    func testAFiveMinutePeakIsNotCalledNow() {
+        for title in [ThroughputCard.runningTitle, ThroughputCard.waitingTitle] {
+            XCTAssertFalse(title.localizedCaseInsensitiveContains("now"), title)
+            XCTAssertTrue(title.contains("5 min peak"), title)
+        }
+    }
+}
+
 final class SSHArgumentTests: XCTestCase {
     /// One connection per Mac is kept open and shared, so a poll does not pay a new handshake for every command.
     func testCommandsShareOneConnectionPerMac() {
