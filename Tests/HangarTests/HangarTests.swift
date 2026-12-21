@@ -673,10 +673,10 @@ final class UtilisationLogTests: XCTestCase {
     }
 
     func testAMacWhoseNameIsNotReadKeepsItsLastNameOrItsAddress() {
-        let ip = "me@192.168.4.24"
+        let ip = "me@192.168.1.5"
         XCTAssertEqual(LiveBackend.label(probed: "iMac.local", hostname: "", cached: nil, target: ip), "iMac")
         XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: "iMac", target: ip), "iMac")
-        XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: nil, target: ip), "192.168.4.24")
+        XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: nil, target: ip), "192.168.1.5")
         XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: nil, target: "me@mac-mini.local"), "mac-mini")
         XCTAssertEqual(LiveBackend.label(probed: nil, hostname: "", cached: nil, target: nil), "this Mac")
     }
@@ -1334,7 +1334,7 @@ final class FailureLogTests: XCTestCase {
 
 final class LocalNetworkTests: XCTestCase {
     func testWhichAddressesTheMacOSPermissionCovers() {
-        for h in ["192.168.4.100", "10.0.0.5", "172.16.0.1", "172.31.255.1", "169.254.1.1", "mac-mini.local", "nas.home.arpa", "box.LAN"] {
+        for h in ["192.168.1.100", "10.0.0.5", "172.16.0.1", "172.31.255.1", "169.254.1.1", "mac-mini.local", "nas.home.arpa", "box.LAN"] {
             XCTAssertTrue(LocalNetwork.isLocalAddress(h), h)
         }
         for h in ["172.15.0.1", "172.32.0.1", "8.8.8.8", "build.example.com", "300.1.1.1", ""] {
@@ -1343,15 +1343,15 @@ final class LocalNetworkTests: XCTestCase {
     }
     func testUserIsStrippedFromTheTarget() {
         XCTAssertEqual(LocalNetwork.hostName(fromTarget: "me@mac-mini.local"), "mac-mini.local")
-        XCTAssertEqual(LocalNetwork.hostName(fromTarget: "192.168.4.100"), "192.168.4.100")
+        XCTAssertEqual(LocalNetwork.hostName(fromTarget: "192.168.1.100"), "192.168.1.100")
     }
     func testNoRouteToALocalHostPointsAtThePermission() {
-        let p = LocalNetwork.explain(target: "192.168.4.100", reason: "ssh: connect to host 192.168.4.100 port 22: No route to host")
+        let p = LocalNetwork.explain(target: "192.168.1.100", reason: "ssh: connect to host 192.168.1.100 port 22: No route to host")
         XCTAssertTrue(p.needsLocalNetwork)
-        XCTAssertTrue(p.message.contains("Local Network")); XCTAssertTrue(p.message.contains("192.168.4.100"))
+        XCTAssertTrue(p.message.contains("Local Network")); XCTAssertTrue(p.message.contains("192.168.1.100"))
     }
     func testOtherFailuresKeepTheirRealText() {
-        let off = LocalNetwork.explain(target: "192.168.4.100", reason: "ssh: connect to host 192.168.4.100 port 22: Operation timed out")
+        let off = LocalNetwork.explain(target: "192.168.1.100", reason: "ssh: connect to host 192.168.1.100 port 22: Operation timed out")
         XCTAssertFalse(off.needsLocalNetwork); XCTAssertTrue(off.message.contains("Operation timed out"))
         let key = LocalNetwork.explain(target: "me@mac-mini.local", reason: "Permission denied (publickey)")
         XCTAssertFalse(key.needsLocalNetwork); XCTAssertTrue(key.message.contains("refused Hangar's SSH key"))
@@ -1686,7 +1686,7 @@ final class OnDemandTests: XCTestCase {
         XCTAssertEqual(OnDemandRunner.setName(of: "bidproof-stack-1795015470612973000"), "bidproof-stack")
         XCTAssertEqual(OnDemandRunner.setName(of: "certsvault-plain-1795013067968452000"), "certsvault-plain")
         XCTAssertNil(OnDemandRunner.setName(of: "m4-bidproof-ci"))
-        XCTAssertNil(OnDemandRunner.setName(of: "mac-mini-m4"))
+        XCTAssertNil(OnDemandRunner.setName(of: "mac-mini"))
         XCTAssertNil(OnDemandRunner.setName(of: "x-123"), "too short a number to be nanoseconds")
         XCTAssertNil(OnDemandRunner.setName(of: "-1795015470612973000"), "no set name")
     }
@@ -2402,7 +2402,7 @@ final class OrchestratorStateTests: XCTestCase {
         let cut = #"vm not started: colima start: exit status 1: time="2026-12-02T02:50:57Z" level=info msg="starting colima [profile=orchestrator]"\#ntime="2026-12-02T02:50:57Z" level=info msg="runtime: docker"\#ntime="#
         let whole = cut + #""2026-12-02T02:50:57Z" level=fatal msg="errors inspecting instance: [failed to get Info from \"/x/ha.sock\": connection refused]"\#ntime="2026-12-02T02:50:57Z" level=fatal msg="error starting vm: error at 'starting': exit status 1""#
         let headroom = "vm not started: headroom: memory: VMs would hold 15 GiB of 16 GiB, and 6 GiB must stay free for macOS; cpu: VMs would hold 12 of 10 cores, and 2 must stay free for macOS"
-        let ssh = "host cannot be reached over ssh: exit status 255: ssh: connect to host 192.168.4.24 port 22: Host is down"
+        let ssh = "host cannot be reached over ssh: exit status 255: ssh: connect to host 192.168.1.5 port 22: Host is down"
         func said(_ p: P) -> [String] { [p.title, p.plain.body] }
 
         XCTAssertEqual(said(P(host: "mini", class: "vm", text: cut)),
@@ -3191,5 +3191,25 @@ final class PauseStoreTests: XCTestCase {
         await store.choosePause("mini", entry: PauseEntry())
         XCTAssertEqual(store.pauseLines(now: Date()),
                        [.failed(host: "mini", message: "Could not send the choice for mini: ssh: connect to host mini port 22: Operation timed out. The orchestrator reports it taking jobs.", paused: false)])
+    }
+}
+
+final class ScreenSharingTests: XCTestCase {
+    func testURLFromSSHTarget() {
+        XCTAssertEqual(ScreenSharing.url(forTarget: "me@mac-mini.local")?.absoluteString, "vnc://me@mac-mini.local")
+        XCTAssertEqual(ScreenSharing.url(forTarget: "mac-mini")?.absoluteString, "vnc://mac-mini")
+        XCTAssertEqual(ScreenSharing.url(forTarget: "me@192.168.1.5")?.absoluteString, "vnc://me@192.168.1.5")
+    }
+
+    func testNoURLForThisMacOrAnUnsafeTarget() {
+        for bad in ["local", "", "a@b@c", "@host", "me@", "-oProxyCommand=x", "host/path", "host:22", "host?x=1"] {
+            XCTAssertNil(ScreenSharing.url(forTarget: bad), bad)
+        }
+    }
+
+    func testMacsKeepSettingOrderAndUseProbedNames() {
+        let macs = ScreenSharing.macs(hosts: ["local", "me@mac-mini.local", "me@192.168.1.5"], labels: ["me@192.168.1.5": "iMac"])
+        XCTAssertEqual(macs.map(\.name), ["mac-mini", "iMac"])
+        XCTAssertEqual(macs.map(\.url.absoluteString), ["vnc://me@mac-mini.local", "vnc://me@192.168.1.5"])
     }
 }

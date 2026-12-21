@@ -81,6 +81,8 @@ struct MonitorWindow: View {
                     if let e = store.errorMessage {
                         HStack(alignment: .firstTextBaseline) {
                             Text(e).font(.system(size: 11)).foregroundStyle(Theme.problemText).frame(maxWidth: .infinity, alignment: .leading)
+                            // A Mac that does not answer is when its desktop is wanted.
+                            ScreenSharingMenu(macs: store.screens).foregroundStyle(Theme.text)
                             if store.needsLocalNetwork {
                                 Button("Open Local Network settings") { NSWorkspace.shared.open(LocalNetwork.settingsURL) }
                                     .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
@@ -112,7 +114,7 @@ struct MonitorWindow: View {
         .onChange(of: phase) { _, p in store.windowVisible = (p == .active) }
     }
 
-    /// The two places the window doesn't otherwise show (also ⌥⌘C and ⌘,). Kept out of the title bar band, which swallows clicks.
+    /// Screen Sharing, and the two places the window doesn't otherwise show (also ⌥⌘C and ⌘,). Kept out of the title bar band, which swallows clicks.
     private var footer: some View {
         HStack(spacing: 14) {
             if let u = store.update {
@@ -120,6 +122,7 @@ struct MonitorWindow: View {
                     .foregroundStyle(Theme.running).help("Open the release page to download it")
             }
             Spacer()
+            ScreenSharingMenu(macs: store.screens)
             Button { openWindow(id: "capacity") } label: { Label("Capacity", systemImage: "chart.bar.xaxis") }
                 .help("Capacity history (⌥⌘C)")
             SettingsLink { Label("Settings", systemImage: "gearshape") }
@@ -203,5 +206,22 @@ extension Array {
     func chunked(into size: Int) -> [[Element]] {
         guard size > 0 else { return [] }
         return stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
+    }
+}
+
+/// One item per other Mac; choosing one opens macOS Screen Sharing to it. Absent when Hangar watches only this Mac.
+struct ScreenSharingMenu: View {
+    let macs: [ScreenSharing.Mac]
+
+    var body: some View {
+        if !macs.isEmpty {
+            Menu {
+                ForEach(macs) { mac in
+                    Button { NSWorkspace.shared.open(mac.url) } label: { Text(verbatim: mac.name) }
+                }
+            } label: { Label("Screen Sharing", systemImage: "rectangle.on.rectangle") }
+            .menuStyle(.borderlessButton).font(.system(size: 11)).fixedSize()
+            .help("See and control a Mac's desktop with macOS Screen Sharing")
+        }
     }
 }

@@ -35,6 +35,9 @@ final class MonitorStore {
     private(set) var tokenWarning: String?
     private(set) var needsLocalNetwork = false
     private(set) var update: AppRelease?
+    /// The other Macs, for the Screen Sharing menu. Set before the poll, so it is there when no Mac answers.
+    private(set) var screens: [ScreenSharing.Mac] = []
+    private var hostLabels: [String: String] = [:]
     private(set) var settingUp = false
     var showWelcome = false
     private(set) var tokenExpiry: Date?
@@ -118,6 +121,7 @@ final class MonitorStore {
 
     func refresh() async {
         let config = Config.load()
+        screens = ScreenSharing.macs(hosts: config.hosts, labels: hostLabels)
         var attempt = 0
         while true {
             do {
@@ -254,6 +258,8 @@ final class MonitorStore {
         }
         queue = snap.queue.sorted { $0.queuedAt < $1.queuedAt }
         onDemand = snap.onDemand
+        hostLabels = snap.hostLabels
+        screens = ScreenSharing.macs(hosts: config.hosts, labels: hostLabels)
         throttle(snap, config: config, now: now)
         var out: [Runner] = []
         // Runners in one Colima VM share its root disk, so they report identical figures: say it once, on the first.

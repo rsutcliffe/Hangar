@@ -24,6 +24,8 @@ struct BackendSnapshot: Sendable {
     var warnings: [String] = []
     /// Labels of hosts that could not be reached this poll.
     var unreachable: [String] = []
+    /// Each remote host's name from its last successful probe, by its entry in the hosts setting.
+    var hostLabels: [String: String] = [:]
     var tokenExpiry: Date? = nil
     /// The newest published Hangar release, when update checks are on.
     var latestApp: AppRelease? = nil
@@ -208,6 +210,7 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
         snap.orchestratorLost = orchestrator.lost
         snap.warnings = (warnings + repoWarnings).sorted()
         snap.unreachable = unreachable.sorted()
+        snap.hostLabels = lock.withLock { labels }
         snap.tokenExpiry = await github.tokenExpiry()
         let rel = await github.latestRunnerRelease()
         snap.latestRunner = rel?.version; snap.latestRunnerPublished = rel?.published
