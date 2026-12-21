@@ -2,6 +2,10 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.1.37 - 2026-12-21
+
+- **Screen Sharing**, at the foot of the window, lists your other Macs: choose one to open macOS Screen Sharing to it and see or control its desktop. It is also offered beside the warning when a Mac cannot be reached. It uses the same address as the Mac's entry in Settings, and macOS asks for the password; Hangar never sees it. Screen Sharing must be on for that Mac (System Settings ▸ General ▸ Sharing).
+
 ## 0.1.36 - 2026-12-18
 
 - Throughput's "Running now" and "Waiting now" are renamed "Running, 5 min peak" and "Waiting, 5 min peak", which is what they count. Called "now", they could disagree with the header's live "queued" figure.
