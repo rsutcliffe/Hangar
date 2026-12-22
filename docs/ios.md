@@ -5,8 +5,8 @@ The app shows what Hangar on one of your Macs last read: Macs, runners, queue an
 The Mac writes that reading to your private iCloud database (CloudKit), encrypted, and the phone reads it. The phone needs
 no SSH key, GitHub token or VPN. The reading holds Mac, repository, branch and job names.
 
-**Status:** a Mac build signed for iCloud has written a reading (Development environment). A phone has not yet read one,
-and the Production environment and notarised release are untested.
+**Status:** a Mac build signed for iCloud has written a reading (Development environment). An iPhone has shown it. The
+Production environment and notarised release are untested.
 
 ## Set up
 
