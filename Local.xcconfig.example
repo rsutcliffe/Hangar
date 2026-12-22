@@ -3,3 +3,8 @@
 PRODUCT_BUNDLE_IDENTIFIER = io.github.rsutcliffe.hangar
 DEVELOPMENT_TEAM =
 CODE_SIGN_IDENTITY = Apple Development
+
+// Optional, for the iPhone and iPad app (docs/ios.md). Needs a paid Apple developer account. Uncomment all three.
+// HANGAR_ICLOUD_CONTAINER = iCloud.io.github.rsutcliffe.hangar
+// CODE_SIGN_ENTITLEMENTS = $(SRCROOT)/Hangar.entitlements
+// HANGAR_ICLOUD_ENVIRONMENT = Development

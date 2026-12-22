@@ -27,6 +27,11 @@ Download the latest `Hangar.dmg` from the [Releases page](https://github.com/rsu
 
 On first launch macOS asks for two permissions, and the window explains them: **Notifications**, for alerts, and **Local Network**, so Hangar can reach your other Macs. Allow both. Hangar tells you in its footer when a newer release is available; that check can be switched off in Settings.
 
+## iPhone and iPad
+
+A view-only app shows what Hangar on your Mac last read, through your private iCloud. You build it yourself with a paid
+Apple developer account: see [docs/ios.md](docs/ios.md).
+
 ## Features
 
 - **A card for every runner**, wherever it lives: this Mac, other Macs over SSH, Colima VMs, native macOS runners. Each shows its state, current job and step progress, CPU and memory. The repositories are discovered from the runners' own configuration, so there is no repository list to keep up to date.

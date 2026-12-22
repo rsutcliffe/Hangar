@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: io.github.rsutcliffe
   deploymentTarget:
     macOS: "26.0"
+    iOS: "26.0"
   createIntermediateGroups: true
 configFiles:
   Debug: Local.xcconfig
@@ -10,7 +11,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.38"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_HARDENED_RUNTIME: YES
     CODE_SIGN_STYLE: Automatic
@@ -19,7 +20,13 @@ targets:
   Hangar:
     type: application
     platform: macOS
-    sources: [Sources/Hangar]
+    sources: [Sources/Hangar, Sources/Shared]
+    info:
+      path: build/generated/Hangar-Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        HangarICloudContainer: $(HANGAR_ICLOUD_CONTAINER)
     settings:
       base:
         ENABLE_APP_SANDBOX: NO
@@ -28,6 +35,25 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Hangar
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Hangar connects to your other Macs over SSH to read their CI runner status.
+  HangarMobile:
+    type: application
+    platform: iOS
+    sources: [Sources/HangarMobile, Sources/Shared, Sources/Hangar/Format.swift, Sources/Hangar/Hangar.icon]
+    info:
+      path: build/generated/HangarMobile-Info.plist
+      properties:
+        HangarICloudContainer: $(HANGAR_ICLOUD_CONTAINER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: Hangar
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Hangar
+        TARGETED_DEVICE_FAMILY: "1,2"
   HangarTests:
     type: bundle.unit-test
     platform: macOS

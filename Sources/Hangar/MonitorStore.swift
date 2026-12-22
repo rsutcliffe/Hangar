@@ -38,6 +38,11 @@ final class MonitorStore {
     /// The other Macs, for the Screen Sharing menu. Set before the poll, so it is there when no Mac answers.
     private(set) var screens: [ScreenSharing.Mac] = []
     private var hostLabels: [String: String] = [:]
+    /// Macs that did not answer the last poll.
+    private(set) var unreachable: [String] = []
+    /// Why the last write of a reading to iCloud failed; nil after one that worked.
+    private(set) var shareError: String?
+    private var share = PhoneShare()
     private(set) var settingUp = false
     var showWelcome = false
     private(set) var tokenExpiry: Date?
@@ -121,6 +126,28 @@ final class MonitorStore {
 
     func refresh() async {
         let config = Config.load()
+        await poll(config: config)
+        await shareWithPhone(config: config)
+    }
+
+    /// Writes the reading for the iPhone and iPad app, failed polls included, so it never shows old good news as current.
+    private func shareWithPhone(config: Config) async {
+        guard config.shareWithPhone, recordHistory, CloudSnapshot.containerID != nil else { return }
+        let next = phoneSnapshot(now: Date()), previous = share.last
+        guard PhoneShare.due(next, after: previous) else { return }
+        share.wrote(next)        // claimed before the write, so a poll that overlaps it does not write too
+        do {
+            try await CloudSnapshot.save(next)
+            if previous == nil || shareError != nil { NSLog("Hangar: reading written to iCloud") }
+            shareError = nil
+        } catch {
+            share.wrote(previous)
+            shareError = error.localizedDescription
+            NSLog("Hangar: iCloud write failed: %@", String(describing: error))
+        }
+    }
+
+    private func poll(config: Config) async {
         screens = ScreenSharing.macs(hosts: config.hosts, labels: hostLabels)
         var attempt = 0
         while true {
@@ -259,6 +286,7 @@ final class MonitorStore {
         queue = snap.queue.sorted { $0.queuedAt < $1.queuedAt }
         onDemand = snap.onDemand
         hostLabels = snap.hostLabels
+        unreachable = snap.unreachable
         screens = ScreenSharing.macs(hosts: config.hosts, labels: hostLabels)
         throttle(snap, config: config, now: now)
         var out: [Runner] = []

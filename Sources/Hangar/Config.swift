@@ -9,6 +9,7 @@ struct Config: Equatable, Sendable {
         static let quietEnabled = "quietEnabled"
         static let checkUpdates = "checkUpdates"
         static let protectJobs = "protectJobs"
+        static let shareWithPhone = "shareWithPhone"
         static let quietStart = "quietStart"
         static let quietEnd = "quietEnd"
         static let stallMinutes = "stallMinutes"
@@ -25,6 +26,8 @@ struct Config: Equatable, Sendable {
     var checkUpdates = true
     /// Hold back idle runners on a Mac that reports memory pressure, so the job already running can finish. Off unless switched on.
     var protectJobs = false
+    /// Write each reading to the user's iCloud for the iPhone and iPad app. Off unless switched on.
+    var shareWithPhone = false
     var quietStart = 22
     var quietEnd = 7
     var pollSeconds = 15
@@ -42,6 +45,7 @@ struct Config: Equatable, Sendable {
         if stall > 0 { c.stallMinutes = stall }
         c.quietEnabled = d.bool(forKey: Key.quietEnabled)
         c.protectJobs = d.bool(forKey: Key.protectJobs)
+        c.shareWithPhone = d.bool(forKey: Key.shareWithPhone)
         if d.object(forKey: Key.checkUpdates) != nil { c.checkUpdates = d.bool(forKey: Key.checkUpdates) }
         if d.object(forKey: Key.quietStart) != nil { c.quietStart = min(23, max(0, d.integer(forKey: Key.quietStart))) }
         if d.object(forKey: Key.quietEnd) != nil { c.quietEnd = min(23, max(0, d.integer(forKey: Key.quietEnd))) }

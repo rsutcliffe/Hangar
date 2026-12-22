@@ -2,6 +2,13 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.2.0
+
+- Hangar for iPhone and iPad (view only): Macs, runners, queue and recent failures, as of the Mac's last reading.
+- A "Share with my iPhone and iPad" setting writes that reading to your private iCloud. It appears only in a build signed
+  for iCloud; see [ios.md](ios.md).
+- The Screen Sharing menu is the same size as the controls beside it (0.1.38, not released separately).
+
 ## 0.1.38 - 2026-12-21
 
 - Screen Sharing, at the foot of the window, is now the same size and colour as Capacity and Settings beside it. It was larger and brighter.
