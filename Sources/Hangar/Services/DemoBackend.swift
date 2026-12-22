@@ -79,6 +79,7 @@ final class DemoBackend: MonitorBackend, @unchecked Sendable {
         }
         snap.orchestrator = demoState(now: now)
         snap.orchestratorSeenOn = "mac-mini"
+        snap.runnerBudgets = ["mac-mini": 3, "imac": 2]
         snap.failedSteps = [RunnerJobKey(runId: 17_000_000_103, runner: "web-plain-1795015491425386000"): "Run integration tests",
                             RunnerJobKey(runId: 17_000_000_101, runner: "web-plain-1795015400000000002"): "Compile"]
         return snap

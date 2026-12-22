@@ -69,7 +69,7 @@ extension MonitorStore {
         }
         if let listed {
             out.activity = P.Activity(from: listed.domain.lowerBound, to: listed.domain.upperBound, doneLastHour: listed.doneLastHour,
-                                      failed6h: listed.failed6h, typicalWait: listed.typicalWait,
+                                      failed6h: listed.failed6h, typicalWait: listed.typicalWait, limit: runnerLimit(now: now),
                                       points: listed.points.map { .init(start: $0.start, completed: $0.completed, failed: $0.failed, running: $0.running, waiting: $0.waiting) })
         }
 

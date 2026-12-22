@@ -101,6 +101,8 @@ struct PhoneSnapshot: Codable, Equatable, Sendable {
         var doneLastHour: Int? = nil
         var failed6h: Int? = nil
         var typicalWait: String? = nil
+        /// The most on-demand runners that may run now.
+        var limit: Int? = nil
         var points: [Point] = []
     }
 

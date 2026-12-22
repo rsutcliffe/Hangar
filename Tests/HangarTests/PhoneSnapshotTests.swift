@@ -34,6 +34,18 @@ final class PhoneSnapshotTests: XCTestCase {
         XCTAssertFalse(OrchestratorState.isSettling(end.addingTimeInterval(-600), end: end))
     }
 
+    func testRunnerLimitIsTheBudgetOfTheMacsNotPaused() {
+        let config = #"{"repoURL":"https://example.org/o/r","hosts":[{"name":"mac-mini","budget":4,"stackMax":1},{"name":"build-mac","budget":2},{"name":"none"},{"name":"zero","budget":0}]}"#
+        let budgets = RunnerLimit.budgets(config)
+        XCTAssertEqual(budgets, ["mac-mini": 4, "build-mac": 2])
+        XCTAssertEqual(RunnerLimit.now(budgets: budgets, paused: []), 6)
+        XCTAssertEqual(RunnerLimit.now(budgets: budgets, paused: ["build-mac"]), 4)
+        XCTAssertNil(RunnerLimit.now(budgets: budgets, paused: ["build-mac", "mac-mini"]))
+        XCTAssertNil(RunnerLimit.now(budgets: nil, paused: []))
+        XCTAssertNil(RunnerLimit.budgets("not json"))
+        XCTAssertNil(RunnerLimit.budgets(#"{"budget":2}"#))        // the older single-Mac config has no hosts list
+    }
+
     func testOnlyGitHubLinksAreOpened() {
         XCTAssertNotNil(SafeLink.github("https://github.com/o/r/actions/runs/1"))
         XCTAssertNil(SafeLink.github("http://github.com/o/r"))
@@ -57,6 +69,7 @@ final class PhoneSnapshotTests: XCTestCase {
         XCTAssertTrue(s.issues?.contains { $0.title.hasSuffix("stalled") } ?? false)
         XCTAssertEqual(s.activity?.points.isEmpty, false)
         XCTAssertNotNil(s.activity?.points.last?.running)
+        XCTAssertEqual(s.activity?.limit, 5)
         // An orchestrator problem is amber only when it stops nothing; a stalled runner is never amber.
         for issue in s.issues ?? [] where issue.title.hasPrefix("Critical") || issue.title.hasPrefix("Warning") {
             XCTAssertEqual(issue.warning, issue.title.hasPrefix("Warning"), issue.title)
