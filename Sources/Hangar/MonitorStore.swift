@@ -138,10 +138,12 @@ final class MonitorStore {
         share.wrote(next)        // claimed before the write, so a poll that overlaps it does not write too
         do {
             try await CloudSnapshot.save(next)
+            if previous == nil || shareError != nil { NSLog("Hangar: reading written to iCloud") }
             shareError = nil
         } catch {
             share.wrote(previous)
             shareError = error.localizedDescription
+            NSLog("Hangar: iCloud write failed: %@", String(describing: error))
         }
     }
 

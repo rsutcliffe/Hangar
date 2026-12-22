@@ -7,6 +7,6 @@
 	<key>com.apple.developer.icloud-services</key>
 	<array><string>CloudKit</string></array>
 	<key>com.apple.developer.icloud-container-environment</key>
-	<string>Production</string>
+	<string>$(HANGAR_ICLOUD_ENVIRONMENT)</string>
 </dict>
 </plist>

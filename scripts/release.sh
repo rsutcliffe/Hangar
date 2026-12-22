@@ -40,7 +40,7 @@ IDENTITY=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer I
 PROFILE_ARGS=()
 if grep -q '^HANGAR_ICLOUD_CONTAINER *=' Local.xcconfig 2>/dev/null; then
   [ -n "${HANGAR_PROVISIONING_PROFILE:-}" ] || fail "iCloud is on in Local.xcconfig: set HANGAR_PROVISIONING_PROFILE to the Developer ID profile's name (docs/ios.md)"
-  PROFILE_ARGS=(PROVISIONING_PROFILE_SPECIFIER="$HANGAR_PROVISIONING_PROFILE")
+  PROFILE_ARGS=(PROVISIONING_PROFILE_SPECIFIER="$HANGAR_PROVISIONING_PROFILE" HANGAR_ICLOUD_ENVIRONMENT=Production)
 fi
 
 VERSION=$(sed -n 's/^ *MARKETING_VERSION: *"\{0,1\}\([0-9.]*\).*/\1/p' project.yml | head -1)
