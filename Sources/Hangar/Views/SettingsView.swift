@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage(Config.Key.quietEnabled) private var quietEnabled = false
     @AppStorage(Config.Key.checkUpdates) private var checkUpdates = true
     @AppStorage(Config.Key.protectJobs) private var protectJobs = false
+    @AppStorage(Config.Key.shareWithPhone) private var shareWithPhone = false
     @AppStorage(Config.Key.quietStart) private var quietStart = 22
     @AppStorage(Config.Key.quietEnd) private var quietEnd = 7
     @State private var report: ConnectionReport?
@@ -59,6 +60,14 @@ struct SettingsView: View {
                 if !badgeAllowed {
                     Text("The Dock badge is off. Turn on “Badge app icon” for Hangar in System Settings ▸ Notifications.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if CloudSnapshot.containerID != nil {
+                Section("iPhone and iPad") {
+                    Toggle("Share with my iPhone and iPad", isOn: $shareWithPhone)
+                    Text("Writes what Hangar shows (Mac, repository, branch and job names) to your private iCloud. It updates only while this Mac is awake and Hangar is open.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if shareWithPhone, let e = store.shareError { Text(e).font(.caption).foregroundStyle(.red) }
                 }
             }
             Section("Quiet hours") {

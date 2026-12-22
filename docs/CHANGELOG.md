@@ -2,6 +2,12 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.2.0
+
+- Hangar for iPhone and iPad (view only): Macs, runners, queue and recent failures, as of the Mac's last reading.
+- A "Share with my iPhone and iPad" setting writes that reading to your private iCloud. It appears only in a build signed
+  for iCloud; see [ios.md](ios.md).
+
 ## 0.1.37 - 2026-12-21
 
 - **Screen Sharing**, at the foot of the window, lists your other Macs: choose one to open macOS Screen Sharing to it and see or control its desktop. It is also offered beside the warning when a Mac cannot be reached. It uses the same address as the Mac's entry in Settings, and macOS asks for the password; Hangar never sees it. Screen Sharing must be on for that Mac (System Settings ▸ General ▸ Sharing).

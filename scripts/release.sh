@@ -36,6 +36,13 @@ fi
 IDENTITY=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*('"$TEAM"')\)".*/\1/p' | head -1)
 [ -n "$IDENTITY" ] || fail "no 'Developer ID Application' identity for team $TEAM in the keychain (docs/releasing.md, step 1)"
 
+# A build signed for iCloud (docs/ios.md) needs a Developer ID provisioning profile, named in HANGAR_PROVISIONING_PROFILE.
+PROFILE_ARGS=()
+if grep -q '^HANGAR_ICLOUD_CONTAINER *=' Local.xcconfig 2>/dev/null; then
+  [ -n "${HANGAR_PROVISIONING_PROFILE:-}" ] || fail "iCloud is on in Local.xcconfig: set HANGAR_PROVISIONING_PROFILE to the Developer ID profile's name (docs/ios.md)"
+  PROFILE_ARGS=(PROVISIONING_PROFILE_SPECIFIER="$HANGAR_PROVISIONING_PROFILE")
+fi
+
 VERSION=$(sed -n 's/^ *MARKETING_VERSION: *"\{0,1\}\([0-9.]*\).*/\1/p' project.yml | head -1)
 BUNDLE_ID=$(sed -n 's/^ *PRODUCT_BUNDLE_IDENTIFIER: *\([A-Za-z0-9.-]*\).*/\1/p' project.yml | head -1)
 [ -n "$VERSION" ] && [ -n "$BUNDLE_ID" ] || fail "could not read MARKETING_VERSION and PRODUCT_BUNDLE_IDENTIFIER from project.yml"
@@ -76,7 +83,7 @@ xcodegen generate -q
 xcodebuild -project Hangar.xcodeproj -scheme Hangar -configuration Release -derivedDataPath "$OUT" -jobs 4 \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM="$TEAM" \
   ENABLE_HARDENED_RUNTIME=YES OTHER_CODE_SIGN_FLAGS="--timestamp" \
-  CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO build >/dev/null     # NO: Xcode otherwise adds get-task-allow, which Apple rejects
+  CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} build >/dev/null     # NO: Xcode otherwise adds get-task-allow, which Apple rejects
 
 check_app() {   # $1 = path to an app; prints nothing, fails with a reason
   codesign --verify --deep --strict "$1" || fail "signature check failed for $1"
