@@ -55,6 +55,8 @@ struct ReadingView: View {
             snapshot = try await CloudSnapshot.fetch()
             error = nil
         } catch {
+            // A read cut short because the app went to the background or a newer read began is not a failure to report.
+            if Task.isCancelled || CloudSnapshot.wasCancelled(error) { return }
             self.error = error.localizedDescription       // the last reading stays on screen, with its age
         }
         loaded = true

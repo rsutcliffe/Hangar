@@ -31,13 +31,13 @@ struct WorkFlow: Equatable {
     }
 
     var waitingDetail: String {
-        if waiting == 0 { return "Nothing waiting" }
+        if waiting == 0 { return "" }       // "0 Waiting, Clear" already says it
         if noRunner > 0 { return noRunner == 1 ? "1 has no runner" : "\(noRunner) have no runner" }
         return "Longest \(Format.duration(longestWait))"
     }
 
     var spoken: String {
-        "\(waiting) waiting, \(word.lowercased()), \(waitingDetail.lowercased()). \(running) running."
+        "\(waiting) waiting, \(word.lowercased())\(waitingDetail.isEmpty ? "" : ", " + waitingDetail.lowercased()). \(running) running."
             + (doneLastHour.map { " \($0) done in the last hour." } ?? "")
     }
 }

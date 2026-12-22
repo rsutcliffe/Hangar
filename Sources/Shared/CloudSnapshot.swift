@@ -46,6 +46,10 @@ enum CloudSnapshot {
         }
     }
 
+    static func wasCancelled(_ error: Error) -> Bool {
+        error is CancellationError || (error as? CKError)?.code == .operationCancelled
+    }
+
     enum CloudError: Error, LocalizedError {
         case notBuiltForICloud
         var errorDescription: String? { "This build has no iCloud container (see Local.xcconfig.example)." }
