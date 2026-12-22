@@ -23,8 +23,7 @@ A new container can take a few minutes before CloudKit serves it ("Bad Container
 Builds you run from Xcode use CloudKit's Development environment. A release uses Production: first deploy the record type
 `Snapshot` to Production in CloudKit Console.
 
-For a notarised release, create a Developer ID provisioning profile with iCloud and set
-`HANGAR_PROVISIONING_PROFILE` to its name before `scripts/release.sh`. An app signed with such a profile stops launching
-if the profile expires.
+`scripts/release.sh` sees the iCloud lines and archives and exports the app, so Xcode makes the Developer ID provisioning
+profile. An app signed with such a profile stops launching if the profile expires.
 
 The reading updates only while that Mac is awake and Hangar is open. The phone warns after three minutes without one.

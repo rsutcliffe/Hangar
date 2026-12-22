@@ -82,7 +82,7 @@ struct MonitorWindow: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(e).font(.system(size: 11)).foregroundStyle(Theme.problemText).frame(maxWidth: .infinity, alignment: .leading)
                             // A Mac that does not answer is when its desktop is wanted.
-                            ScreenSharingMenu(macs: store.screens).foregroundStyle(Theme.text)
+                            ScreenSharingMenu(macs: store.screens).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
                             if store.needsLocalNetwork {
                                 Button("Open Local Network settings") { NSWorkspace.shared.open(LocalNetwork.settingsURL) }
                                     .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
@@ -219,8 +219,14 @@ struct ScreenSharingMenu: View {
                 ForEach(macs) { mac in
                     Button { NSWorkspace.shared.open(mac.url) } label: { Text(verbatim: mac.name) }
                 }
-            } label: { Label("Screen Sharing", systemImage: "rectangle.on.rectangle") }
-            .menuStyle(.borderlessButton).font(.system(size: 11)).fixedSize()
+            } label: {
+                HStack(spacing: 3) {
+                    Label("Screen Sharing", systemImage: "rectangle.on.rectangle")
+                    Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true)
+                }
+            }
+            // A plain button, so it takes the size and colour of the controls beside it (a borderless menu ignores both).
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .help("See and control a Mac's desktop with macOS Screen Sharing")
         }
     }
