@@ -21,6 +21,10 @@ final class PhoneSnapshotTests: XCTestCase {
 
     func testQueueToneFollowsTheLongestWaitAndStuckJobs() {
         XCTAssertEqual(WorkFlow(waiting: 0, running: 2).tone, .clear)
+        XCTAssertEqual(WorkFlow(waiting: 0, running: 2).waitingDetail, "")
+        XCTAssertEqual(WorkFlow(waiting: 0, running: 2).spoken, "0 waiting, clear. 2 running.")
+        XCTAssertTrue(CloudSnapshot.wasCancelled(CancellationError()))
+        XCTAssertFalse(CloudSnapshot.wasCancelled(URLError(.timedOut)))
         XCTAssertEqual(WorkFlow(waiting: 1, longestWait: 20, running: 0).tone, .moving)
         XCTAssertEqual(WorkFlow(waiting: 1, longestWait: WorkFlow.slowAfter, running: 0).tone, .slowing)
         XCTAssertEqual(WorkFlow(waiting: 1, longestWait: WorkFlow.stuckAfter, running: 0).tone, .stuck)
