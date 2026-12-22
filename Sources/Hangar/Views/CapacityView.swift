@@ -23,7 +23,7 @@ struct CapacityView: View {
             } else {
                 onDemandSection(macs, hours: hours)
                 if !rows.current.isEmpty {
-                    sectionTitle("Runners on your Macs", note: "A thin line: seen, not busy. Blank: no reading.")
+                    sectionTitle("Runners on your Macs", note: "Each cell is one hour: the percent of it spent busy, darker for more. Outlined: not seen. Dashed: the hour under way.")
                     ForEach(rows.current, id: \.self) { runnerRow($0, hours: hours, lastSeen: nil) }
                 }
                 if !rows.past.isEmpty {
@@ -33,11 +33,13 @@ struct CapacityView: View {
                 Divider().overlay(Theme.line)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Queue").font(.system(size: 12, weight: .semibold))
+                    Text("Each cell: the most jobs queued at once in that hour.").font(.system(size: 10)).foregroundStyle(Theme.muted)
                     Text(Self.queueSummary(hours, format: { Format.shortDateTime($0) }))
                         .font(.system(size: 11)).foregroundStyle(Theme.muted).monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
                     let peak = max(1, hours.compactMap { $0.bucket?.peakQueue }.max() ?? 1)
-                    HourBars(values: hours.map { $0.bucket.map { Double($0.peakQueue) / Double(peak) } }, color: Theme.problem)
+                    HourCells(values: hours.map { $0.bucket.map { Double($0.peakQueue) / Double(peak) } },
+                              figures: hours.map { $0.bucket.map { "\($0.peakQueue)" } ?? "" }, color: Theme.problem, onColor: Theme.onProblem)
                 }
                 HStack {
                     Text("24 h ago").font(.system(size: 10)).foregroundStyle(Theme.muted)
@@ -65,13 +67,14 @@ struct CapacityView: View {
         let top = max(1, macs.flatMap { m in hours.compactMap { UtilisationLog.onDemandAverage($0.bucket, mac: m) } }.max() ?? 1)
         sectionTitle("On-demand runners",
                      note: macs.isEmpty ? "No on-demand jobs in the last 6 hours. Hangar counts them while it is open."
-                                        : "Bars: average jobs running in each hour, by Mac. A full bar is \(String(format: "%.1f", top)) jobs.")
+                                        : "Each cell is one hour: the average jobs running, darker for more, on one scale for every Mac. Outlined: no reading. Dashed: the hour under way.")
         ForEach(macs, id: \.self) { mac in
             VStack(alignment: .leading, spacing: 4) {
                 Text(mac).font(.system(size: 12, weight: .semibold))
                 Text(Self.macSummary(hours.map(\.bucket), mac: mac)).font(.system(size: 11)).foregroundStyle(Theme.muted).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
-                HourBars(values: hours.map { UtilisationLog.onDemandAverage($0.bucket, mac: mac).map { $0 / top } }, color: Theme.running)
+                HourCells(values: hours.map { UtilisationLog.onDemandAverage($0.bucket, mac: mac).map { $0 / top } },
+                          figures: hours.map { UtilisationLog.onDemandAverage($0.bucket, mac: mac).map { String(format: "%.1f", $0) } ?? "" }, color: Theme.running)
             }
         }
     }
@@ -84,7 +87,8 @@ struct CapacityView: View {
                 Text(Self.summary(hours: hours.map(\.bucket), runner: id) + (lastSeen.map { " · last in the hour from " + Format.shortDateTime($0) } ?? ""))
                     .font(.system(size: 11)).foregroundStyle(Theme.muted).monospacedDigit()
             }
-            HourBars(values: hours.map { UtilisationLog.busyFraction($0.bucket, runner: id) }, color: Theme.running)
+            HourCells(values: hours.map { UtilisationLog.busyFraction($0.bucket, runner: id) },
+                      figures: hours.map { UtilisationLog.busyFraction($0.bucket, runner: id).map { "\(Int(($0 * 100).rounded()))" } ?? "" }, color: Theme.running)
         }
     }
 
@@ -171,18 +175,36 @@ struct CapacityView: View {
     }
 }
 
-private struct HourBars: View {
+/// One row of a heatmap: a cell an hour, darker for more, with the figure inside. Rows share a width and a scale, so one
+/// Mac or runner can be read against the next. An outlined cell had no reading; the last cell is the hour under way.
+private struct HourCells: View {
+    /// 0...1 for the shade; nil for no reading.
     let values: [Double?]
+    /// What to write in each cell; empty writes nothing.
+    let figures: [String]
     let color: Color
+    /// The text colour on a dark cell.
+    var onColor: Color = .white
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(Array(values.enumerated()), id: \.offset) { _, v in
-                ZStack(alignment: .bottom) {
-                    RoundedRectangle(cornerRadius: 2).fill(Theme.line)
-                    if let v { RoundedRectangle(cornerRadius: 2).fill(color).frame(height: max(2, 28 * min(1, max(0, v)))) }
+        HStack(spacing: 2) {
+            ForEach(Array(values.enumerated()), id: \.offset) { index, v in
+                let last = index == values.count - 1
+                ZStack {
+                    if let v {
+                        let strength = min(1, max(0, v))
+                        RoundedRectangle(cornerRadius: 3).fill(strength > 0 ? AnyShapeStyle(color.opacity(0.15 + 0.85 * strength)) : AnyShapeStyle(Theme.line))
+                        if strength > 0 {
+                            Text(verbatim: figures.indices.contains(index) ? figures[index] : "").font(.system(size: 8, weight: .medium)).monospacedDigit()
+                                .foregroundStyle(strength > 0.5 ? onColor : Theme.text).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                    } else {
+                        RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.line, lineWidth: 1)
+                    }
+                    // The Settling Window: the hour under way is not a finished figure.
+                    if last, v != nil { RoundedRectangle(cornerRadius: 3).strokeBorder(color, style: StrokeStyle(lineWidth: 1, dash: [2, 2])) }
                 }
-                .frame(height: 28)
+                .frame(maxWidth: .infinity).frame(height: 20)
             }
         }
         .accessibilityHidden(true)

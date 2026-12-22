@@ -37,7 +37,9 @@ struct MonitorWindow: View {
                     if !store.onDemand.isEmpty { OnDemandCard(runners: store.onDemand, now: ctx.date) }
                     UpNextCard(queue: store.queue, now: ctx.date,
                                priority: priorityOn ? store.orchestrator?.priority?.repo : nil,
-                               choices: PriorityRule.choices(state: store.orchestrator, now: ctx.date)) { repo in
+                               choices: PriorityRule.choices(state: store.orchestrator, now: ctx.date),
+                               running: store.runners.filter { $0.job != nil && ($0.state == .running || $0.state == .stalled) }.count + store.onDemand.filter(\.busy).count,
+                               doneLastHour: store.orchestrator?.throughputSummary(failedSteps: store.failedSteps, now: ctx.date)?.doneLastHour) { repo in
                         Task { await store.choosePriority(repo) }
                     }
                     // Tall, so it sits below the work in progress.

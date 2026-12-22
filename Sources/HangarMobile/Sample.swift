@@ -3,10 +3,11 @@ import Foundation
 extension PhoneSnapshot {
     /// Made-up readings, one per state worth looking at: `--demo`, `--demo-clear`, `--demo-stale`, `--demo-empty`.
     enum Sample {
-        case busy, clear, stale, empty
+        case busy, clear, stale, empty, warning
 
         init?(arguments: [String]) {
             if arguments.contains("--demo-clear") { self = .clear }
+            else if arguments.contains("--demo-warning") { self = .warning }
             else if arguments.contains("--demo-stale") { self = .stale }
             else if arguments.contains("--demo-empty") { self = .empty }
             else if arguments.contains("--demo") { self = .busy }
@@ -23,12 +24,17 @@ extension PhoneSnapshot {
             let end = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 300).rounded(.down) * 300 + 300)
             let points = (0..<72).map { i -> Activity.Point in
                 let wave = Int((sin(Double(i) / 5) + 1) * 3) + (i % 7 == 0 ? 3 : 0)
-                return .init(start: end.addingTimeInterval(Double(i - 72) * 300), completed: wave, failed: i % 17 == 3 ? 1 : 0)
+                return .init(start: end.addingTimeInterval(Double(i - 72) * 300), completed: wave, failed: i % 17 == 3 ? 1 : 0, running: min(4, wave / 2 + 1), waiting: i % 9 == 0 ? 2 : 0)
             }
             s.activity = Activity(from: end.addingTimeInterval(-6 * 3600), to: end, doneLastHour: 26, failed6h: self == .clear ? 0 : 4,
-                                  typicalWait: "11s", points: self == .clear ? points.map { .init(start: $0.start, completed: $0.completed, failed: 0) } : points)
+                                  typicalWait: "11s", points: self == .clear ? points.map { .init(start: $0.start, completed: $0.completed, failed: 0, running: $0.running, waiting: 0) } : points)
             s.issues = []
             guard self != .clear else { return s }
+            if self == .warning {
+                s.issues = [Issue(title: "Warning: imac cannot start", body: "Its VM does not fit beside the VMs already running.", since: ago(7), warning: true)]
+                s.queue = [Queued(title: "CI · web PR 1370", job: "Test", since: ago(7), branch: "fix/login", tag: "On demand", stuck: false, note: "Waiting for an on-demand runner")]
+                return s
+            }
 
             s.macs[1] = Mac(name: "build-mac", reachable: true, details: [Note(text: "Mac memory pressure: high", urgent: true)])
             s.macs[2] = Mac(name: "old-imac", reachable: false, details: [])
@@ -55,7 +61,7 @@ extension PhoneSnapshot {
                 Failure(time: ago(95), repo: "api", job: "Backend static checks", detail: "Job's own failure, not the runner"),
             ]
             s.issues = [
-                Issue(title: "Critical: imac cannot run jobs", body: "Its VM will not start.", since: ago(52), critical: true),
+                Issue(title: "Critical: imac cannot run jobs", body: "Its VM will not start.", since: ago(52), critical: true, warning: false),
                 Issue(title: "old-imac cannot be reached", body: "Hangar on Studio MacBook gets no answer from it."),
                 Issue(title: "api-test: stalled", body: "CI · api PR 204", since: ago(14)),
                 Issue(title: "No runner for Nightly · reports #88", body: "No online runner has: gpu", since: ago(9)),

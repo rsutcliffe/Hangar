@@ -70,11 +70,11 @@ extension MonitorStore {
         if let listed {
             out.activity = P.Activity(from: listed.domain.lowerBound, to: listed.domain.upperBound, doneLastHour: listed.doneLastHour,
                                       failed6h: listed.failed6h, typicalWait: listed.typicalWait,
-                                      points: listed.points.map { .init(start: $0.start, completed: $0.completed, failed: $0.failed) })
+                                      points: listed.points.map { .init(start: $0.start, completed: $0.completed, failed: $0.failed, running: $0.running, waiting: $0.waiting) })
         }
 
         // Everything that needs a person, worst first.
-        var issues = (current?.problems ?? []).map { P.Issue(title: $0.title, body: $0.plain.body, since: $0.since, critical: $0.plain.critical) }
+        var issues = (current?.problems ?? []).map { P.Issue(title: $0.title, body: $0.plain.body, since: $0.since, critical: $0.plain.critical, warning: !$0.plain.critical) }
             .sorted { $0.critical && !$1.critical }
         if orchestrator != nil, current == nil {
             issues.append(.init(title: "The orchestrator has stopped reporting", body: "On-demand jobs may not be starting.",
@@ -87,7 +87,7 @@ extension MonitorStore {
         }
         issues += out.queue.filter { $0.stuck == true }.map { .init(title: "No runner for \($0.title)", body: $0.note ?? "", since: $0.since) }
         issues += out.macs.flatMap { m in (m.details ?? []).filter(\.urgent).map { P.Issue(title: m.name, body: $0.text) } }
-        if let w = errorMessage, unreachable.isEmpty { issues.append(.init(title: "Hangar on \(out.source ?? "the Mac")", body: w)) }
+        if let w = errorMessage, unreachable.isEmpty { issues.append(.init(title: "Hangar on \(out.source ?? "the Mac")", body: w, warning: true)) }
         out.issues = issues
         out.alerts = issues.map { $0.body.isEmpty ? $0.title : "\($0.title): \($0.body)" }
         return out

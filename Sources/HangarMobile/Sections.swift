@@ -9,6 +9,13 @@ extension PhoneSnapshot {
         runners.filter { $0.busy ?? ($0.state == "Running") || $0.problem }.sorted { $0.problem && !$1.problem }
     }
     var busyCount: Int { runners.filter { $0.busy ?? ($0.state == "Running") }.count }
+    /// Every open issue is only a warning: amber, where anything that stops work is red.
+    var onlyWarnings: Bool { !attention.isEmpty && attention.allSatisfy { $0.warning == true } }
+
+    func flow(now: Date) -> WorkFlow {
+        WorkFlow(waiting: queue.count, longestWait: queue.map { now.timeIntervalSince($0.since) }.max() ?? 0,
+                 noRunner: queue.filter { $0.stuck == true }.count, running: busyCount, doneLastHour: activity?.doneLastHour)
+    }
 }
 
 /// One sentence that answers "is anything wrong?", and how old the answer is.
@@ -32,15 +39,13 @@ struct StatusHeader: View {
     private var detail: String {
         let from = snapshot.source.map { " from \($0)" } ?? ""
         if stale { return "The last reading\(from) was \(snapshot.taken.ago(from: now)). Check that the Mac is awake and Hangar is open." }
-        let waiting = snapshot.queue.count, busy = snapshot.busyCount
-        let counts = [busy > 0 ? "\(busy) running" : "", waiting > 0 ? "\(waiting) waiting" : ""].filter { !$0.isEmpty }
-        return (counts.isEmpty || snapshot.attention.isEmpty ? "" : counts.joined(separator: " · ") + " · ") + "Updated \(snapshot.taken.ago(from: now))\(from)"
+        return "Updated \(snapshot.taken.ago(from: now))\(from)"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: headline.text).font(.largeTitle.weight(.bold))
-                .foregroundStyle(headline.problem ? Theme.problem : Color.primary)
+                .foregroundStyle(!headline.problem ? Color.primary : snapshot.onlyWarnings ? Theme.warnText : Theme.problem)
                 .fixedSize(horizontal: false, vertical: true)
             Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             if let error {
@@ -60,11 +65,11 @@ struct AttentionSection: View {
     var body: some View {
         let issues = snapshot.attention
         if !issues.isEmpty {
-            SectionBox(title: "Needs attention", trailing: "\(issues.count)", problem: true) {
+            SectionBox(title: "Needs attention", trailing: "\(issues.count)", tint: snapshot.onlyWarnings ? Theme.warn : Theme.problem) {
                 Rows(items: issues) { issue in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Image(systemName: issue.critical ? "exclamationmark.triangle.fill" : "exclamationmark.circle.fill")
-                            .foregroundStyle(Theme.problem).accessibilityLabel(issue.critical ? "Critical" : "Warning")
+                            .foregroundStyle(issue.warning == true ? Theme.warn : Theme.problem).accessibilityLabel(issue.critical ? "Critical" : "Warning")
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: issue.title).font(.headline)
                             if !issue.body.isEmpty { Text(verbatim: issue.body).font(.subheadline) }
@@ -77,6 +82,17 @@ struct AttentionSection: View {
                 }
             }
         }
+    }
+}
+
+/// Waiting, running and done in one row: where the work is, and whether the queue is moving.
+struct FlowSection: View {
+    var snapshot: PhoneSnapshot
+    var now: Date
+    var body: some View {
+        WorkFlowStrip(flow: snapshot.flow(now: now))
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
 
@@ -175,18 +191,25 @@ struct UpNextSection: View {
 
 struct ActivitySection: View {
     var snapshot: PhoneSnapshot
+    /// The moment under the finger, shared by the charts so all of them read the same five minutes.
+    @State private var selected: Date?
 
     var body: some View {
         if let a = snapshot.activity {
+            let settling = a.points.last.map { $0.start.addingTimeInterval(300) >= a.to } == true
             SectionBox(title: "Last six hours") {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .top, spacing: 12) {
-                        Figure(value: a.doneLastHour.map { $0.formatted() } ?? "—", label: "Done, last hour")
-                        Figure(value: a.failed6h.map { $0.formatted() } ?? "—", label: "Failed, 6 hours", problem: (a.failed6h ?? 0) > 0)
+                        Figure(value: a.failed6h.map { $0.formatted() } ?? "—", label: "Runs failed, 6 hours", problem: (a.failed6h ?? 0) > 0)
                         Figure(value: a.typicalWait ?? "—", label: "Typical wait today")
                     }
-                    ActivityChart(title: "Jobs completed, per 5 minutes", activity: a, value: \.completed, color: Theme.running, showsTimes: false)
-                    ActivityChart(title: "Runs failed, per 5 minutes", activity: a, value: \.failed, color: Theme.problem, showsTimes: true)
+                    ActivityChart(title: "Jobs completed, per 5 minutes", activity: a, value: { $0.completed }, color: Theme.running, showsTimes: false, selected: $selected)
+                    ActivityChart(title: "Runs failed, per 5 minutes", activity: a, value: { $0.failed }, color: Theme.problem, showsTimes: false, selected: $selected)
+                    ActivityChart(title: "Jobs running, peak per 5 minutes", activity: a, value: { $0.running }, color: Theme.running, showsTimes: false, selected: $selected)
+                    ActivityChart(title: "Jobs waiting, peak per 5 minutes", activity: a, value: { $0.waiting }, color: Theme.running, showsTimes: true, selected: $selected)
+                    Text(settling ? "Touch and hold a chart to read one five minutes. Faint and dashed: the five minutes under way, so not final."
+                                  : "Touch and hold a chart to read one five minutes.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 .padding(16)
             }
@@ -194,46 +217,69 @@ struct ActivitySection: View {
     }
 }
 
-/// One series over the six hours, with its own axis from zero, as on the Mac.
+/// One series over the six hours, with its own axis from zero, as on the Mac. A series the reading does not carry draws nothing.
 struct ActivityChart: View {
     var title: String
     var activity: PhoneSnapshot.Activity
-    var value: KeyPath<PhoneSnapshot.Activity.Point, Int>
+    var value: (PhoneSnapshot.Activity.Point) -> Int?
     var color: Color
     var showsTimes: Bool
+    @Binding var selected: Date?
+
+    private struct Bar: Identifiable { var start: Date; var count: Int; var settling: Bool; var id: Date { start } }
+
+    private func readOut(_ bars: [Bar], peak: Int) -> String {
+        if let selected {
+            let time = Date(timeIntervalSince1970: (selected.timeIntervalSince1970 / 300).rounded(.down) * 300).formatted(date: .omitted, time: .shortened)
+            guard let bar = bars.first(where: { $0.start <= selected && selected < $0.start.addingTimeInterval(300) }) else { return "\(time) · no data" }
+            return "\(time) · \(bar.count.formatted())" + (bar.settling ? " so far" : "")
+        }
+        if bars.isEmpty { return "no data" }
+        return "peak \(peak.formatted())" + (bars.last.flatMap { $0.settling ? " · \($0.count.formatted()) so far" : nil } ?? "")
+    }
 
     var body: some View {
-        let peak = activity.points.map { $0[keyPath: value] }.max() ?? 0
-        let top = max(1, peak)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.footnote)
-                Spacer()
-                Text(verbatim: activity.points.isEmpty ? "no data" : "peak \(peak.formatted())").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
-            }
-            Chart(activity.points.filter { $0[keyPath: value] > 0 }, id: \.start) { p in
-                RectangleMark(xStart: .value("From", p.start), xEnd: .value("To", p.start.addingTimeInterval(300)),
-                              yStart: .value("Zero", 0), yEnd: .value("Count", p[keyPath: value]))
-                    .foregroundStyle(color)
-            }
-            .chartXScale(domain: activity.from...max(activity.to, activity.from.addingTimeInterval(1)))
-            .chartYScale(domain: 0...top)
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .hour)) { _ in
-                    AxisGridLine().foregroundStyle(Theme.line)
-                    if showsTimes { AxisValueLabel(format: .dateTime.hour()) }
+        let bars = activity.points.compactMap { p in value(p).map { Bar(start: p.start, count: $0, settling: p.start.addingTimeInterval(300) >= activity.to) } }
+        if !bars.isEmpty {
+            let peak = bars.map(\.count).max() ?? 0, top = max(1, peak)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title).font(.footnote)
+                    Spacer()
+                    Text(verbatim: readOut(bars, peak: peak)).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                 }
-            }
-            .chartYAxis {
-                AxisMarks(position: .trailing, values: [0, top]) { _ in
-                    AxisGridLine().foregroundStyle(Theme.line)
-                    AxisValueLabel()
+                Chart {
+                    ForEach(bars.filter { $0.count > 0 }) { bar in
+                        RectangleMark(xStart: .value("From", bar.start), xEnd: .value("To", bar.start.addingTimeInterval(300)),
+                                      yStart: .value("Zero", 0), yEnd: .value("Count", bar.count))
+                            .foregroundStyle(color.opacity(bar.settling ? 0.35 : 1))
+                        if bar.settling {
+                            RuleMark(xStart: .value("From", bar.start), xEnd: .value("To", bar.start.addingTimeInterval(300)), y: .value("Count", bar.count))
+                                .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                        }
+                    }
+                    if let selected { RuleMark(x: .value("Time", selected)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1)) }
                 }
+                .chartXScale(domain: activity.from...max(activity.to, activity.from.addingTimeInterval(1)))
+                .chartYScale(domain: 0...top)
+                .chartXSelection(value: $selected)
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .hour)) { _ in
+                        AxisGridLine().foregroundStyle(Theme.line)
+                        if showsTimes { AxisValueLabel(format: .dateTime.hour()) }
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(position: .trailing, values: [0, top]) { _ in
+                        AxisGridLine().foregroundStyle(Theme.line)
+                        AxisValueLabel()
+                    }
+                }
+                .frame(height: showsTimes ? 64 : 48)
             }
-            .frame(height: showsTimes ? 64 : 48)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(title): peak \(peak)" + (bars.last?.settling == true ? ". The newest five minutes are still under way." : ""))
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): peak \(peak)")
     }
 }
 

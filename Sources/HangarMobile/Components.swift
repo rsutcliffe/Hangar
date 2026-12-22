@@ -6,7 +6,7 @@ struct SectionBox<Content: View>: View {
     /// A short count or state beside the title.
     var trailing = ""
     /// Tints the box, for the problems section.
-    var problem = false
+    var tint: Color? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -19,7 +19,7 @@ struct SectionBox<Content: View>: View {
             .padding(.horizontal, 4)
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(problem ? AnyShapeStyle(Theme.problem.opacity(0.12)) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
+                .background(tint.map { AnyShapeStyle($0.opacity(0.12)) } ?? AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
                             in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }

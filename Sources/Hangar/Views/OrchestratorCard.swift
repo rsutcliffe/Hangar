@@ -9,6 +9,8 @@ struct OrchestratorCard: View {
         var age: String
         /// The writer's own text, shown small under the plain line when it says more than that line does.
         var detail = ""
+        /// False for a warning: nothing is stopped, so it is not shown in red.
+        var critical = true
     }
 
     enum Part: Equatable {
@@ -54,7 +56,8 @@ struct OrchestratorCard: View {
             return [lost.map { .cannotReach($0.mac, $0.locked ? detail + "." + unlock : detail) } ?? .notReporting(detail)]
         }
         let problems = (state.problems ?? []).map {
-            Row(host: $0.host ?? "", text: $0.cardLine, age: age($0.since), detail: $0.cardLine.contains($0.summary) ? "" : $0.summary)
+            Row(host: $0.host ?? "", text: $0.cardLine, age: age($0.since), detail: $0.cardLine.contains($0.summary) ? "" : $0.summary,
+                critical: $0.plain.critical)
         }
         var parts: [Part] = [problems.isEmpty ? .noProblems : .problems(problems)]
         let pausable = PauseRule.hosts(state: state, now: now), paused = PauseRule.reported(state, now: now)
@@ -229,7 +232,7 @@ struct OrchestratorCard: View {
                             .frame(width: 130, alignment: .leading)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        wrapped(row.text).foregroundStyle(color)
+                        wrapped(row.text).foregroundStyle(row.critical ? color : Theme.warnText)
                         if !row.detail.isEmpty {
                             Text(verbatim: row.detail).font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
                                 .lineLimit(4).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)

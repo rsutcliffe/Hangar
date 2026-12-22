@@ -73,6 +73,8 @@ struct PhoneSnapshot: Codable, Equatable, Sendable {
         var since: Date? = nil
         /// Jobs cannot run until it is dealt with.
         var critical = false
+        /// Needs a look, but nothing is stopped: shown in amber, not red.
+        var warning: Bool? = nil
     }
 
     /// A Mac the orchestrator is keeping out of CI, by the orchestrator's name for it.
@@ -90,6 +92,9 @@ struct PhoneSnapshot: Codable, Equatable, Sendable {
             var completed: Int
             /// Workflow runs with a failed job.
             var failed: Int
+            /// The most jobs running, and waiting, at once in the five minutes.
+            var running: Int? = nil
+            var waiting: Int? = nil
         }
         var from: Date
         var to: Date

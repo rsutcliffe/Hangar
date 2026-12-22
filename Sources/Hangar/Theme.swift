@@ -14,6 +14,9 @@ enum Theme {
     static let problem = Color("Problem")
     static let problemText = Color("ProblemText")
     static let onProblem = Color("OnProblem")
+    /// Needs a look, but nothing is stopped: a slow queue, an orchestrator warning. Problems that stop work stay red.
+    static let warn = Color("Warn")
+    static let warnText = Color("WarnText")
 
     /// The window's own corner is drawn by the system, so the glass is a plain rectangle that the system clips.
     /// (A fixed or ConcentricRectangle radius did not follow it: measured 26pt against ~17pt on standard windows.)

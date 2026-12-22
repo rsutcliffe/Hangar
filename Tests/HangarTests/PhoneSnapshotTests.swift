@@ -19,6 +19,21 @@ final class PhoneSnapshotTests: XCTestCase {
         XCTAssertNil(s.activity)
     }
 
+    func testQueueToneFollowsTheLongestWaitAndStuckJobs() {
+        XCTAssertEqual(WorkFlow(waiting: 0, running: 2).tone, .clear)
+        XCTAssertEqual(WorkFlow(waiting: 1, longestWait: 20, running: 0).tone, .moving)
+        XCTAssertEqual(WorkFlow(waiting: 1, longestWait: WorkFlow.slowAfter, running: 0).tone, .slowing)
+        XCTAssertEqual(WorkFlow(waiting: 1, longestWait: WorkFlow.stuckAfter, running: 0).tone, .stuck)
+        XCTAssertEqual(WorkFlow(waiting: 2, longestWait: 5, noRunner: 1, running: 0).tone, .stuck)
+        XCTAssertEqual(WorkFlow(waiting: 2, longestWait: 5, noRunner: 1, running: 0).waitingDetail, "1 has no runner")
+    }
+
+    func testOnlyTheBucketUnderWayIsSettling() {
+        let end = Date(timeIntervalSince1970: 3000)
+        XCTAssertTrue(OrchestratorState.isSettling(end.addingTimeInterval(-300), end: end))
+        XCTAssertFalse(OrchestratorState.isSettling(end.addingTimeInterval(-600), end: end))
+    }
+
     func testOnlyGitHubLinksAreOpened() {
         XCTAssertNotNil(SafeLink.github("https://github.com/o/r/actions/runs/1"))
         XCTAssertNil(SafeLink.github("http://github.com/o/r"))
@@ -41,6 +56,12 @@ final class PhoneSnapshotTests: XCTestCase {
         XCTAssertNotNil(stalled?.quietSince)
         XCTAssertTrue(s.issues?.contains { $0.title.hasSuffix("stalled") } ?? false)
         XCTAssertEqual(s.activity?.points.isEmpty, false)
+        XCTAssertNotNil(s.activity?.points.last?.running)
+        // An orchestrator problem is amber only when it stops nothing; a stalled runner is never amber.
+        for issue in s.issues ?? [] where issue.title.hasPrefix("Critical") || issue.title.hasPrefix("Warning") {
+            XCTAssertEqual(issue.warning, issue.title.hasPrefix("Warning"), issue.title)
+        }
+        XCTAssertTrue(s.issues?.contains { $0.title.hasSuffix("stalled") && $0.warning != true } ?? false)
         XCTAssertEqual(s.queue.count, store.queue.count)
         XCTAssertEqual(try PhoneSnapshot.decode(s.encoded()), s)
     }

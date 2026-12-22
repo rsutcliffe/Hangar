@@ -60,12 +60,12 @@ struct ReadingView: View {
                 Group {
                     if width == .regular {
                         HStack(alignment: .top, spacing: 20) {
-                            VStack(spacing: 28) { AttentionSection(snapshot: s, now: now); RunningSection(snapshot: s, now: now); UpNextSection(snapshot: s, now: now) }
+                            VStack(spacing: 28) { FlowSection(snapshot: s, now: now); AttentionSection(snapshot: s, now: now); RunningSection(snapshot: s, now: now); UpNextSection(snapshot: s, now: now) }
                             VStack(spacing: 28) { ActivitySection(snapshot: s); MacsSection(snapshot: s); FailuresSection(snapshot: s) }
                         }
                     } else {
                         VStack(spacing: 28) {
-                            AttentionSection(snapshot: s, now: now); RunningSection(snapshot: s, now: now); UpNextSection(snapshot: s, now: now)
+                            FlowSection(snapshot: s, now: now); AttentionSection(snapshot: s, now: now); RunningSection(snapshot: s, now: now); UpNextSection(snapshot: s, now: now)
                             ActivitySection(snapshot: s); MacsSection(snapshot: s); FailuresSection(snapshot: s)
                         }
                     }

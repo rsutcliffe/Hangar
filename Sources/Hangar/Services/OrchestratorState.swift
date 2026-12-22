@@ -360,6 +360,10 @@ extension OrchestratorState {
 
     static let bucketLength: TimeInterval = 300
 
+    /// The bucket that reaches the end of the charts is still filling, so its figure is not final.
+    static func isSettling(_ start: Date, end: Date) -> Bool { start.addingTimeInterval(bucketLength) >= end }
+    static let settlingNote = "Faint and dashed: the five minutes under way, so not final."
+
     static let notTheRunner = "Job's own failure, not the runner"
 
     static func faultLabel(_ fault: String?) -> String? {
