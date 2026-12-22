@@ -38,7 +38,7 @@ targets:
   HangarMobile:
     type: application
     platform: iOS
-    sources: [Sources/HangarMobile, Sources/Shared, Sources/Hangar/Format.swift, Sources/Hangar/Hangar.icon]
+    sources: [Sources/HangarMobile, Sources/Shared, Sources/Hangar/Format.swift, Sources/Hangar/Theme.swift, Sources/Hangar/Assets.xcassets, Sources/Hangar/Hangar.icon]
     info:
       path: build/generated/HangarMobile-Info.plist
       properties:

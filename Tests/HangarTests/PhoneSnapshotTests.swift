@@ -11,6 +11,40 @@ final class PhoneSnapshotTests: XCTestCase {
         XCTAssertEqual(try PhoneSnapshot.decode(s.encoded()), s)
     }
 
+    func testAReadingFromTheFirstBuildStillDecodes() throws {
+        let old = #"{"version":1,"taken":0,"alerts":[],"macs":[{"name":"mac-mini","reachable":true,"notes":[]}],"runners":[{"name":"r","mac":"mac-mini","state":"Idle","problem":false}],"queue":[],"failures":[]}"#
+        let s = try PhoneSnapshot.decode(Data(old.utf8))
+        XCTAssertEqual(s.runners.first?.name, "r")
+        XCTAssertNil(s.issues)
+        XCTAssertNil(s.activity)
+    }
+
+    func testOnlyGitHubLinksAreOpened() {
+        XCTAssertNotNil(SafeLink.github("https://github.com/o/r/actions/runs/1"))
+        XCTAssertNil(SafeLink.github("http://github.com/o/r"))
+        XCTAssertNil(SafeLink.github("https://github.com.example.org/o/r"))
+        XCTAssertNil(SafeLink.github(nil))
+    }
+
+    @MainActor
+    func testReadingCarriesProgressProblemsAndThroughput() async {
+        let store = MonitorStore(backend: DemoBackend(scenario: .stalled))
+        store.recordHistory = false
+        store.loadDemoHistory()
+        await store.refresh()
+        await store.refresh()
+        let s = store.phoneSnapshot(now: Date())
+        let running = s.runners.first { $0.busy == true && $0.progress != nil }
+        XCTAssertNotNil(running?.step)
+        XCTAssertNotNil(running?.started)
+        let stalled = s.runners.first { $0.state == "Stalled" }
+        XCTAssertNotNil(stalled?.quietSince)
+        XCTAssertTrue(s.issues?.contains { $0.title.hasSuffix("stalled") } ?? false)
+        XCTAssertEqual(s.activity?.points.isEmpty, false)
+        XCTAssertEqual(s.queue.count, store.queue.count)
+        XCTAssertEqual(try PhoneSnapshot.decode(s.encoded()), s)
+    }
+
     func testRefusesANewerFormat() throws {
         var s = PhoneSnapshot(taken: t)
         s.version = PhoneSnapshot.currentVersion + 1

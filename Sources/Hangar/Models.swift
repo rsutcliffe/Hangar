@@ -164,8 +164,7 @@ struct OnDemandRunner: Identifiable, Equatable, Sendable {
 enum GitHubLink {
     /// Job and run links come from the API; only open https links on github.com.
     static func safe(_ s: String) -> URL? {
-        guard let u = URL(string: s), u.scheme == "https", let h = u.host?.lowercased(), h == "github.com" || h == "www.github.com" else { return nil }
-        return u
+        SafeLink.github(s)
     }
 
     static func open(_ url: URL) { NSWorkspace.shared.open(url) }
