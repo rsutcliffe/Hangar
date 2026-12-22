@@ -66,11 +66,28 @@ struct OpensOnGitHub<Label: View>: View {
 
     var body: some View {
         if let link = SafeLink.github(url) {
-            Link(destination: link) { label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+            Button { GitHubOpener.open(link) } label: { label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(.isLink)
                 .accessibilityHint("Opens the job on GitHub")
         } else {
             label
+        }
+    }
+}
+
+/// Opens a job in GitHub's app when the phone will hand it the link, and in the browser only when it will not. The
+/// browser is often not signed in, and GitHub answers 404 there for a private repository.
+@MainActor enum GitHubOpener {
+    static func open(_ job: URL) {
+        let app = UIApplication.shared
+        app.open(job, options: [.universalLinksOnly: true]) { opened in
+            if opened { return }
+            // GitHub's app may take the run's page where it does not take one job's.
+            guard let run = SafeLink.runPage(job) else { app.open(job); return }
+            app.open(run, options: [.universalLinksOnly: true]) { opened in
+                if !opened { app.open(job) }
+            }
         }
     }
 }

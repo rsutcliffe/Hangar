@@ -46,6 +46,13 @@ final class PhoneSnapshotTests: XCTestCase {
         XCTAssertNil(RunnerLimit.budgets(#"{"budget":2}"#))        // the older single-Mac config has no hosts list
     }
 
+    func testAJobLinkCutsBackToItsRun() {
+        let job = URL(string: "https://github.com/o/r/actions/runs/12/job/34?pr=5#step:2:1")!
+        XCTAssertEqual(SafeLink.runPage(job)?.absoluteString, "https://github.com/o/r/actions/runs/12")
+        XCTAssertNil(SafeLink.runPage(URL(string: "https://github.com/o/r/actions/runs/12")!))
+        XCTAssertNil(SafeLink.runPage(URL(string: "https://github.com/o/r/pull/5")!))
+    }
+
     func testOnlyGitHubLinksAreOpened() {
         XCTAssertNotNil(SafeLink.github("https://github.com/o/r/actions/runs/1"))
         XCTAssertNil(SafeLink.github("http://github.com/o/r"))
