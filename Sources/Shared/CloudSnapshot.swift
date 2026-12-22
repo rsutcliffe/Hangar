@@ -5,10 +5,18 @@ import Foundation
 enum CloudSnapshot {
     /// The iCloud container this build is signed for; nil in a build without iCloud. CloudKit must not be touched then:
     /// making a container without the entitlement crashes the app.
-    static var containerID: String? {
+    static let containerID: String? = {
         let id = Bundle.main.object(forInfoDictionaryKey: "HangarICloudContainer") as? String ?? ""
-        return id.hasPrefix("iCloud.") ? id : nil
-    }
+        guard id.hasPrefix("iCloud.") else { return nil }
+        #if os(macOS)
+        // The name alone is not enough: a build that names a container but is signed without the entitlement (an ad-hoc
+        // or test build) crashed here on 22 Dec 2026. Ask the signature itself.
+        guard let task = SecTaskCreateFromSelf(nil),
+              let held = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-identifiers" as CFString, nil) as? [String],
+              held.contains(id) else { return nil }
+        #endif
+        return id
+    }()
 
     private static let recordType = "Snapshot"
     private static let recordID = CKRecord.ID(recordName: "latest")

@@ -126,7 +126,9 @@ struct JobRow: View {
         else if let quiet = runner.quietSince { parts.append("No output for \(Format.duration(now.timeIntervalSince(quiet)))") }
         else {
             if let step = runner.step, let steps = runner.steps, steps > 0 { parts.append("Step \(step) of \(steps)") }
-            if let started = runner.started { parts.append(Format.duration(now.timeIntervalSince(started))) }
+            if let started = runner.started {
+                parts.append(Format.duration(now.timeIntervalSince(started)) + (runner.usual.map { ", usually \(Format.duration($0))" } ?? ""))
+            }
         }
         return parts.joined(separator: " · ")
     }

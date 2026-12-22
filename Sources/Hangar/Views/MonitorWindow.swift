@@ -34,7 +34,7 @@ struct MonitorWindow: View {
                                          pause: { host, entry in Task { await store.choosePause(host, entry: entry) } },
                                          resume: { host in Task { await store.choosePause(host, entry: nil) } })
                     }
-                    if !store.onDemand.isEmpty { OnDemandCard(runners: store.onDemand, now: ctx.date) }
+                    if !store.onDemand.isEmpty { OnDemandCard(runners: store.onDemand, now: ctx.date, usual: store.usualSeconds) }
                     UpNextCard(queue: store.queue, now: ctx.date,
                                priority: priorityOn ? store.orchestrator?.priority?.repo : nil,
                                choices: PriorityRule.choices(state: store.orchestrator, now: ctx.date),

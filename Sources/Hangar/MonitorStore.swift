@@ -11,7 +11,7 @@ final class MonitorStore {
     private(set) var orchestratorSeen = false
     private(set) var orchestratorOtherVersion = false
     private(set) var orchestratorLost: OrchestratorState.Lost?
-    private var runnerBudgets: [String: Int]?
+    private(set) var runnerBudgets: [String: Int]?
 
     /// The most on-demand runners that may run now; nil when unknown.
     func runnerLimit(now: Date) -> Int? {
@@ -72,7 +72,7 @@ final class MonitorStore {
     private var lastSeen: [String: Date] = [:]
     private(set) var outageTracker = OutageTracker()
     private var failedRestarts: Set<String> = []
-    private var jobHistory = JobHistory.load()
+    private(set) var jobHistory = JobHistory.load()
     private(set) var failures = FailureLog.load()
     private var savedJobHistory: JobHistory?
     private var savedFailures: FailureLog?
@@ -290,6 +290,12 @@ final class MonitorStore {
             return o
         }
         queue = snap.queue.sorted { $0.queuedAt < $1.queuedAt }
+        // An on-demand job that has gone without failing teaches its usual duration, as a runner card's job does.
+        let stillThere = Set(snap.onDemand.compactMap { $0.job?.id }), failed = Set(snap.onDemandFailures.map(\.job.id))
+        for was in onDemand {
+            guard let job = was.job, !stillThere.contains(job.id), !failed.contains(job.id) else { continue }
+            jobHistory.recordSuccess(jobKey: job.historyKey, runner: was.set, seconds: now.timeIntervalSince(job.startedAt))
+        }
         onDemand = snap.onDemand
         hostLabels = snap.hostLabels
         unreachable = snap.unreachable
@@ -366,7 +372,7 @@ final class MonitorStore {
                               memUsedGB: o.memUsedGB, lastJobEndedAt: o.lastJobEndedAt ?? lastEnded[o.id],
                               failedAt: seen, host: o.host, standby: o.standby, runnerCPU: cpuAvg,
                               restartFailed: failedRestarts.contains(o.id), diskFreeKB: showDisk ? o.diskFreeKB : nil, diskUsedPct: showDisk ? o.diskUsedPct : nil, diskIsVM: !o.native, held: intent.held, hostMemory: showMemory ? o.hostMemory : nil,
-                              version: o.version, latestVersion: snap.latestRunner, latestPublished: snap.latestRunnerPublished, longRunFactor: longRun, failStreak: streak))
+                              version: o.version, latestVersion: snap.latestRunner, latestPublished: snap.latestRunnerPublished, usualSeconds: shown.flatMap { jobHistory.median(jobKey: $0.historyKey) }, longRunFactor: longRun, failStreak: streak))
         }
         if recordHistory {
             let longest = queue.map { now.timeIntervalSince($0.queuedAt) }.max() ?? 0
