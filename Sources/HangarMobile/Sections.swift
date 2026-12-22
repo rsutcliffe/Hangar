@@ -241,8 +241,10 @@ struct ActivityChart: View {
             return "\(time) · \(bar.count.formatted())" + (bar.settling ? " so far" : "")
         }
         if bars.isEmpty { return "no data" }
-        return "peak \(peak.formatted())" + (bars.last.flatMap { $0.settling ? " · \($0.count.formatted()) so far" : nil } ?? "")
-            + (level.map { " · limit \($0.formatted())" } ?? "")
+        var text: String = "peak \(peak.formatted())"
+        if let last = bars.last, last.settling { text += " · \(last.count.formatted()) so far" }
+        if let level { text += " · limit \(level.formatted())" }
+        return text
     }
 
     var body: some View {

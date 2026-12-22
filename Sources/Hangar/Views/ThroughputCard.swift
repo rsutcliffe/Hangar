@@ -132,8 +132,7 @@ private struct SeriesChart: View {
             HStack {
                 Text(title).font(.system(size: 11))
                 Spacer()
-                Text(hovered.map { OrchestratorState.hoverText(at: $0, points: points, value: value) }
-                     ?? peak.map { "peak \($0.formatted())" + (soFar.map { " · \($0.formatted()) so far" } ?? "") + (level.map { " · limit \($0.formatted())" } ?? "") } ?? "no data")
+                Text(verbatim: readOut(peak: peak, soFar: soFar))
                     .font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.muted)
             }
             Chart {
@@ -179,6 +178,17 @@ private struct SeriesChart: View {
         .accessibilityLabel(OrchestratorState.spoken(title, points: points, value: value)
                             + (level.map { ", limit \($0)" } ?? "")
                             + (points.last.map(settling) == true ? ". The newest five minutes are still under way." : ""))
+    }
+
+    /// The line beside the title: the bucket under the pointer, else the peak, the figure so far and the limit.
+    /// Built in steps: as one expression it was too much for the compiler on CI to type-check.
+    private func readOut(peak: Int?, soFar: Int?) -> String {
+        if let hovered { return OrchestratorState.hoverText(at: hovered, points: points, value: value) }
+        guard let peak else { return "no data" }
+        var text: String = "peak \(peak.formatted())"
+        if let soFar { text += " · \(soFar.formatted()) so far" }
+        if let level { text += " · limit \(level.formatted())" }
+        return text
     }
 
     private func settling(_ p: OrchestratorState.Throughput.Point) -> Bool { OrchestratorState.isSettling(p.start, end: domain.upperBound) }
