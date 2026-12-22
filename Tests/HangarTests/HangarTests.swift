@@ -2388,7 +2388,7 @@ final class OrchestratorStateTests: XCTestCase {
         s.recommendations = [.init(text: "")]
         XCTAssertEqual(OrchestratorCard.sections(state: s, seen: true, otherVersion: false, now: now),
                        [.problems([.init(host: "", text: "Cannot run jobs. Its VM cannot reach GitHub.", age: ""),
-                                   .init(host: "box-a", text: "Unnamed problem", age: "")])])
+                                   .init(host: "box-a", text: "Unnamed problem", age: "", critical: false)])])
         s.events = [.init(time: now, kind: "memory_kill", host: "box-a", job: "e2e", text: "", attributed: true),
                     .init(time: now, kind: "memory_kill", host: "box-b", job: "", text: "", attributed: true)]
         XCTAssertEqual(OrchestratorState.notices(state: s, silenceConfirmed: false, startedAt: now, now: now).map(\.body),

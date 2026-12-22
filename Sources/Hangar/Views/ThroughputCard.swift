@@ -28,6 +28,9 @@ struct ThroughputCard: View {
             chart("Runs failed, per 5 minutes", \.failed, .bars, Theme.problem)
             chart("Jobs running, peak per 5 minutes", \.running, .step, Theme.running)
             chart("Jobs waiting, peak per 5 minutes", \.waiting, .line, Theme.running, showsTimes: true)
+            if summary.points.last.map({ OrchestratorState.isSettling($0.start, end: summary.domain.upperBound) }) == true {
+                Text(OrchestratorState.settlingNote).font(.system(size: 10)).foregroundStyle(Theme.muted)
+            }
             if let total = summary.failureTotal { failureList(of: total) }
         }
     }
@@ -113,6 +116,8 @@ private struct SeriesChart: View {
 
     var body: some View {
         let peak = points.map { $0[keyPath: value] }.max()
+        // The newest bucket is still filling: its figure is "so far", and it is drawn faint and dashed (the Settling Window).
+        let soFar = points.last.flatMap { settling($0) ? $0[keyPath: value] : nil }
         // Counts are whole, so the only ticks are zero and the peak; one when everything is zero.
         let top = max(1, peak ?? 0)
         VStack(alignment: .leading, spacing: 6) {
@@ -120,7 +125,7 @@ private struct SeriesChart: View {
                 Text(title).font(.system(size: 11))
                 Spacer()
                 Text(hovered.map { OrchestratorState.hoverText(at: $0, points: points, value: value) }
-                     ?? peak.map { "peak \($0.formatted())" } ?? "no data")
+                     ?? peak.map { "peak \($0.formatted())" + (soFar.map { " · \($0.formatted()) so far" } ?? "") } ?? "no data")
                     .font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.muted)
             }
             Chart {
@@ -160,31 +165,52 @@ private struct SeriesChart: View {
             .frame(height: Self.plotHeight + (showsTimes ? Self.timesHeight : 0))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(OrchestratorState.spoken(title, points: points, value: value))
+        .accessibilityLabel(OrchestratorState.spoken(title, points: points, value: value)
+                            + (points.last.map(settling) == true ? ". The newest five minutes are still under way." : ""))
     }
+
+    private func settling(_ p: OrchestratorState.Throughput.Point) -> Bool { OrchestratorState.isSettling(p.start, end: domain.upperBound) }
 
     @ChartContentBuilder private func marks(_ p: OrchestratorState.Throughput.Point) -> some ChartContent {
         let n = p[keyPath: value]
         let length = OrchestratorState.bucketLength
+        let under = settling(p)
+        let dash = StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round, dash: [3, 3])
         switch style {
         case .bars:
             // A minute's gap keeps neighbouring bars apart.
             RectangleMark(xStart: .value("From", p.start.addingTimeInterval(30)), xEnd: .value("To", p.start.addingTimeInterval(length - 30)),
                           yStart: .value("Zero", 0), yEnd: .value(title, n))
-                .foregroundStyle(color)
+                .foregroundStyle(color.opacity(under ? 0.35 : 1))
+            if under, n > 0 {
+                RuleMark(xStart: .value("From", p.start.addingTimeInterval(30)), xEnd: .value("To", p.start.addingTimeInterval(length - 30)), y: .value(title, n))
+                    .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+            }
         case .step:
             // Each bucket is drawn flat from its start to its end, so one on its own still shows.
             ForEach([p.start, p.start.addingTimeInterval(length)], id: \.self) { time in
-                LineMark(x: .value("Time", time), y: .value(title, n), series: .value("Stretch", p.segment))
-                    .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+                LineMark(x: .value("Time", time), y: .value(title, n), series: .value("Stretch", under ? -1 : p.segment))
+                    .foregroundStyle(color.opacity(under ? 0.6 : 1))
+                    .lineStyle(under ? dash : StrokeStyle(lineWidth: 1.5, lineJoin: .round))
             }
         case .line:
             let middle = p.start.addingTimeInterval(length / 2)
-            LineMark(x: .value("Time", middle), y: .value(title, n), series: .value("Stretch", p.segment))
-                .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-            // A line needs two points: a bucket with no neighbour is a dot.
-            if points.lazy.filter({ $0.segment == p.segment }).prefix(2).count == 1 {
-                PointMark(x: .value("Time", middle), y: .value(title, n)).foregroundStyle(color).symbolSize(12)
+            if under {
+                // Dashed from the last finished bucket, ending in a hollow dot.
+                if let before = points.last(where: { $0.start < p.start && $0.segment == p.segment }) {
+                    LineMark(x: .value("Time", before.start.addingTimeInterval(length / 2)), y: .value(title, before[keyPath: value]), series: .value("Stretch", -1))
+                        .foregroundStyle(color.opacity(0.6)).lineStyle(dash)
+                    LineMark(x: .value("Time", middle), y: .value(title, n), series: .value("Stretch", -1))
+                        .foregroundStyle(color.opacity(0.6)).lineStyle(dash)
+                }
+                PointMark(x: .value("Time", middle), y: .value(title, n)).symbol(.circle.strokeBorder(lineWidth: 1.5)).foregroundStyle(color).symbolSize(16)
+            } else {
+                LineMark(x: .value("Time", middle), y: .value(title, n), series: .value("Stretch", p.segment))
+                    .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                // A line needs two points: a finished bucket with no finished neighbour is a dot.
+                if points.lazy.filter({ $0.segment == p.segment && !settling($0) }).prefix(2).count == 1 {
+                    PointMark(x: .value("Time", middle), y: .value(title, n)).foregroundStyle(color).symbolSize(12)
+                }
             }
         }
     }

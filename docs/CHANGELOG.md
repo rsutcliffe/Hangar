@@ -4,9 +4,17 @@ Each release's notes are the section for its version below; `scripts/release.sh 
 
 ## 0.2.0
 
-- Hangar for iPhone and iPad (view only): Macs, runners, queue and recent failures, as of the Mac's last reading.
+- Hangar for iPhone and iPad (view only). One screen, most urgent first: what needs attention, jobs running with their
+  progress, the queue, the last six hours, the Macs and recent failures, as of the Mac's last reading.
 - A "Share with my iPhone and iPad" setting writes that reading to your private iCloud. It appears only in a build signed
   for iCloud; see [ios.md](ios.md).
+- Up next (Mac and iOS) opens with work in flow: waiting, running and done in the last hour, and whether the queue is
+  moving, slowing (5 minutes) or stuck (15 minutes, or a job no runner can take).
+- Charts mark the five minutes still under way: faint and dashed, with the figure "so far". The Capacity window does the
+  same for the current hour.
+- The Capacity window shows each hour as a shaded cell with its figure, on one scale, in place of bars.
+- Warnings that stop nothing are amber; problems that stop work stay red.
+- iOS charts: running and waiting series, and touch and hold reads one five minutes across all four.
 - The Screen Sharing menu is the same size as the controls beside it (0.1.38, not released separately).
 
 ## 0.1.38 - 2026-12-21

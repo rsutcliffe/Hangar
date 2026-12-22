@@ -7,7 +7,15 @@ struct UpNextCard: View {
     var priority: String? = nil
     /// The projects that can be put first; empty hides the menu.
     var choices: [String] = []
+    /// Jobs running now and done in the last hour, for the strip above the list.
+    var running = 0
+    var doneLastHour: Int? = nil
     var choose: (String) -> Void = { _ in }
+
+    static func flow(queue: [QueuedJob], running: Int, doneLastHour: Int?, now: Date) -> WorkFlow {
+        WorkFlow(waiting: queue.count, longestWait: queue.map { now.timeIntervalSince($0.queuedAt) }.max() ?? 0,
+                 noRunner: queue.stuckCount, running: running, doneLastHour: doneLastHour)
+    }
 
     /// A job the orchestrator will favour: only on-demand ones, which are all it places.
     static func isPriority(_ job: QueuedJob, priority: String?) -> Bool {
@@ -42,6 +50,8 @@ struct UpNextCard: View {
                 .help("Give one project's jobs first claim on runner space for two hours")
             }
         } content: {
+            WorkFlowStrip(flow: Self.flow(queue: queue, running: running, doneLastHour: doneLastHour, now: now)).padding(.vertical, 6)
+            Divider().overlay(Theme.line)
             if queue.isEmpty {
                 Text("Queue is empty").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.vertical, 8)
             } else {
