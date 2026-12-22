@@ -82,6 +82,8 @@ struct Runner: Identifiable, Equatable, Sendable {
     var latestVersion: String?
     /// When that release came out; a runner that has not caught up with an old release is not updating itself.
     var latestPublished: Date?
+    /// Seconds this job usually takes, once it has finished five times.
+    var usualSeconds: Double?
     /// Times longer than this job usually takes, when notably long.
     var longRunFactor: Double?
     /// Consecutive failures of the same job on this runner, when three or more.

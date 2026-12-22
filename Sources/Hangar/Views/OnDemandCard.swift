@@ -5,6 +5,8 @@ import SwiftUI
 struct OnDemandCard: View {
     let runners: [OnDemandRunner]
     let now: Date
+    /// How long a job usually takes, once learned.
+    var usual: (ActiveJob) -> Double? = { _ in nil }
 
     /// What a row says about the runner's job.
     static func status(for r: OnDemandRunner) -> String {
@@ -34,8 +36,11 @@ struct OnDemandCard: View {
                     if let j = r.job {
                         Text("step \(j.currentStep)/\(j.totalSteps)").font(.system(size: 10)).monospacedDigit()
                             .foregroundStyle(Theme.muted)
-                        Text(Format.duration(now.timeIntervalSince(j.startedAt))).font(.system(size: 12)).monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
+                        VStack(alignment: .trailing, spacing: 0) {
+                            Text(Format.duration(now.timeIntervalSince(j.startedAt))).font(.system(size: 12)).monospacedDigit()
+                            if let u = usual(j) { Text("usually \(Format.duration(u))").font(.system(size: 10)).monospacedDigit().foregroundStyle(Theme.muted) }
+                        }
+                        .frame(minWidth: 44, alignment: .trailing)
                     }
                 }
                 .padding(.vertical, 8)

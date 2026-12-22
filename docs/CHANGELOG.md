@@ -2,6 +2,20 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.3.0
+
+Insights: six charts for the slower questions, in the Mac's Capacity window and on a new Insights tab on iPhone and iPad.
+
+- Why jobs waited today: what each Mac said when it turned a job away, longest first.
+- Load map: periods by jobs running and jobs waiting, against the runner limit, so you can see whether a queue forms with
+  slots free.
+- Would fewer Macs have coped: the last six hours sorted busiest first, against each Mac's budget.
+- Every wait today: one dot per job by runner set, with the typical wait and the slowest one in ten.
+- Waiting calendar: queue time day by day.
+- Failure grid: failures by job and day.
+- A running job shows how long it usually takes, once it has finished five times. On-demand jobs now teach this too.
+- A build that names an iCloud container but is signed without the entitlement no longer crashes when sharing is on.
+
 ## 0.2.0
 
 - Hangar for iPhone and iPad (view only). One screen, most urgent first: what needs attention, jobs running with their

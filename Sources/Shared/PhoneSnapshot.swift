@@ -42,6 +42,8 @@ struct PhoneSnapshot: Codable, Equatable, Sendable {
         /// The job on GitHub.
         var url: String? = nil
         var lastEnded: Date? = nil
+        /// Seconds this job usually takes, once learned.
+        var usual: Double? = nil
         var details: [Note]? = nil
     }
 
@@ -124,6 +126,7 @@ struct PhoneSnapshot: Codable, Equatable, Sendable {
     /// The project whose jobs go first.
     var priority: String? = nil
     var activity: Activity? = nil
+    var insights: Insights? = nil
 
     func isStale(now: Date) -> Bool { now.timeIntervalSince(taken) > Self.staleAfter }
 

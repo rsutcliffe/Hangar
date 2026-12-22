@@ -165,7 +165,8 @@ struct RunnerCard: View {
             return Self.failureText(j)
         default:
             let tail = runner.draining ? " · draining" : ""
-            return "Step \(j.currentStep) of \(j.totalSteps) · \(Format.duration(now.timeIntervalSince(j.startedAt)))\(tail)"
+            let usual = runner.usualSeconds.map { ", usually \(Format.duration($0))" } ?? ""
+            return "Step \(j.currentStep) of \(j.totalSteps) · \(Format.duration(now.timeIntervalSince(j.startedAt)))\(usual)\(tail)"
         }
     }
 }

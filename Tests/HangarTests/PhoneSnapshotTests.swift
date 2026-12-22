@@ -53,6 +53,68 @@ final class PhoneSnapshotTests: XCTestCase {
         XCTAssertNil(SafeLink.runPage(URL(string: "https://github.com/o/r/pull/5")!))
     }
 
+    func testInsightsAreWorkedOutFromTheStateAndTheFailureList() throws {
+        let now = Date(timeIntervalSince1970: 1_797_930_000)       // 22 Dec 2026, 09:00 UTC
+        let today = OrchestratorCard.utcDay(now)
+        func bucket(_ minutesAgo: Double, _ running: Int, _ waiting: Int) -> String {
+            let start = Date(timeIntervalSince1970: ((now.timeIntervalSince1970 - minutesAgo * 60) / 300).rounded(.down) * 300)
+            return #"{"start":"\#(start.formatted(.iso8601))","completed":1,"failed":0,"running":\#(running),"waiting":\#(waiting)}"#
+        }
+        let json = #"{"version":1,"heartbeat":"\#(now.formatted(.iso8601))","throughput":[\#(bucket(20, 6, 3)),\#(bucket(15, 2, 0)),\#(bucket(10, 2, 0)),\#(bucket(5, 0, 0))],"days":[{"date":"2026-12-21","waitingSec":600},{"date":"\#(today)","waitingSec":3000,"sets":{"web-plain":{"runs":12,"failed":2,"memoryKills":1,"waitSamplesSec":[9,10,11,12,13,14,15,16,17,300,0,8]}},"hosts":{"mini":{"noRoomSec":{"stack_limit":1400,"memory":700},"refusedSec":{"backpressure":60}},"quiet":{"noRoomSec":{}}}}]}"#
+        let state = try XCTUnwrap(OrchestratorState.parse(json))
+        var log = FailureLog()
+        for (i, daysAgo) in [0.0, 0, 1, 3].enumerated() {
+            log.record(FailureRecord(jobID: i, runner: "web-plain", repo: "web", workflow: "CI", job: i == 3 ? "Lint" : "Test", stepName: nil,
+                                     stepNumber: 1, at: now.addingTimeInterval(-daysAgo * 86_400), url: nil), now: now)
+        }
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let i = Insights.build(state: state, failures: log, budgets: ["mini": 4, "imac": 4, "m6": 2], paused: ["m6"], now: now, calendar: utc)
+
+        XCTAssertEqual(i.load.first { $0.running == 2 }, .init(running: 2, waiting: 0, count: 2))
+        XCTAssertEqual(i.busiest, [6, 2, 2, 0])
+        XCTAssertEqual(i.budgets, [4, 4])                       // the paused Mac's budget is left out
+        XCTAssertEqual(i.limit, 8)
+        XCTAssertEqual(i.overflow(macs: 1), 25)                 // 6 running was more than one Mac's 4, in 1 period of 4
+        XCTAssertEqual(i.overflow(macs: 2), 0)
+        XCTAssertNil(i.overflow(macs: 3))
+        XCTAssertEqual(i.waits.first?.median, 13)
+        XCTAssertEqual(i.waits.first?.slow, 17)
+        XCTAssertEqual(i.waits.first?.samples.min(), 1)         // a zero wait still has a place on a logarithmic axis
+        XCTAssertEqual(i.days.map(\.waitingSec), [600, 3000])
+        XCTAssertEqual(i.days.last?.memoryKills, 1)
+        XCTAssertEqual(i.waitingTodaySec, 3000)
+        XCTAssertEqual(i.reasons.map(\.mac), ["mini"])           // a Mac that turned nothing away is left out
+        XCTAssertEqual(i.reasons.first?.reasons.map(\.label), ["One database stack per Mac", "Not enough memory", "Refused: the Mac was overloaded"])
+        XCTAssertEqual(i.failureDays, ["2026-12-19", "2026-12-21", "2026-12-22"])
+        XCTAssertEqual(i.failureRows.map(\.job), ["web · Test", "web · Lint"])
+        XCTAssertEqual(i.failureRows.first?.counts, [0, 1, 2])
+        XCTAssertEqual(Insights.shortDay("2026-12-22"), "22 Dec")
+        XCTAssertEqual(Insights.weekday("2026-12-22"), 1)       // a Tuesday
+        XCTAssertEqual(Insights.reasonLabel("something_new"), "something new")
+        XCTAssertEqual(try PhoneSnapshot.decode(PhoneSnapshot(taken: now, insights: i).encoded()).insights, i)
+    }
+
+    @MainActor
+    func testAnOnDemandJobThatFinishesTeachesItsUsualDurationAndAFailedOneDoesNot() async {
+        func job(_ id: Int, _ name: String) -> ActiveJob {
+            ActiveJob(id: id, repo: "web", workflow: "CI", runNumber: id, branch: "main", totalSteps: 4, currentStep: 2,
+                      startedAt: Date().addingTimeInterval(-120), lastOutputAt: Date(), failedStep: nil, exitCode: nil, jobName: name)
+        }
+        func runner(_ j: ActiveJob) -> OnDemandRunner { OnDemandRunner(name: "web-plain-179501547061297300\(j.id)", repo: "web", set: "web-plain", busy: true, job: j) }
+        let passed = job(1, "Test"), failed = job(2, "Lint")
+        var running = BackendSnapshot(runners: [], queue: []); running.onDemand = [runner(passed), runner(failed)]
+        var after = BackendSnapshot(runners: [], queue: [])
+        after.onDemandFailures = [OnDemandFailure(set: "web-plain", job: failed, failedAt: Date())]
+        let store = MonitorStore(backend: FakeBackend([.success(running), .success(after)]))
+        store.recordHistory = false
+        let before = store.jobHistory.durations[passed.historyKey]?.count ?? 0, failedBefore = store.jobHistory.durations[failed.historyKey]?.count ?? 0
+        await store.refresh()
+        await store.refresh()
+        XCTAssertEqual(store.jobHistory.durations[passed.historyKey]?.count ?? 0, before + 1)
+        XCTAssertEqual(store.jobHistory.durations[passed.historyKey]?.last ?? 0, 120, accuracy: 5)
+        XCTAssertEqual(store.jobHistory.durations[failed.historyKey]?.count ?? 0, failedBefore)
+    }
+
     func testOnlyGitHubLinksAreOpened() {
         XCTAssertNotNil(SafeLink.github("https://github.com/o/r/actions/runs/1"))
         XCTAssertNil(SafeLink.github("http://github.com/o/r"))

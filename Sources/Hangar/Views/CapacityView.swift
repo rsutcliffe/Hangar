@@ -16,9 +16,10 @@ struct CapacityView: View {
         let rows = Self.split(store.utilisation.runnerIDs.filter { Self.lastSeen($0, hours: hours) != nil }, hours: hours)
         let macs = Self.recentMacs(store.utilisation.onDemandMacs, hours: hours)
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Capacity · last 24 hours").font(.system(size: 13, weight: .semibold))
+            Text("Capacity and insights").font(.system(size: 13, weight: .semibold))
+            insightSections
             if hours.allSatisfy({ $0.bucket == nil }) {
-                Text("Nothing recorded yet. Hangar records one reading per poll and keeps 24 hours.")
+                Text("No runner hours recorded yet. Hangar records one reading per poll and keeps 24 hours.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
             } else {
                 onDemandSection(macs, hours: hours)
@@ -51,6 +52,35 @@ struct CapacityView: View {
         }
         .padding(20)
         .accessibilityElement(children: .contain)
+    }
+
+    /// The slower questions, from the orchestrator's figures and Hangar's failure list. Each is left out when it has no data.
+    @ViewBuilder private var insightSections: some View {
+        let insights = store.insights(now: Date())
+        if !insights.reasons.isEmpty {
+            sectionTitle("Why jobs waited today", note: "What each Mac said when it turned a job away.")
+            WaitReasons(insights: insights)
+        }
+        if !insights.load.isEmpty {
+            sectionTitle("Load map · last 6 hours", note: "Does a queue form because every slot is in use, or with slots free?")
+            LoadMapChart(insights: insights)
+        }
+        if !insights.busiest.isEmpty, !insights.budgets.isEmpty {
+            sectionTitle("Would fewer Macs have coped?", note: "Each five minutes of the last 6 hours, busiest first, against your Macs' budgets.")
+            FleetCurveChart(insights: insights)
+        }
+        if !insights.waits.isEmpty {
+            sectionTitle("Every wait today", note: "How long each job waited for a runner, by runner set.")
+            WaitStripChart(insights: insights)
+        }
+        if !insights.days.isEmpty {
+            sectionTitle("Waiting calendar", note: "Queue time, day by day.")
+            WaitingCalendar(insights: insights)
+        }
+        if !insights.failureRows.isEmpty {
+            sectionTitle("Failure grid", note: "A full row is a job that keeps failing; a full column is a bad day.")
+            FailureGrid(insights: insights)
+        }
     }
 
     private func sectionTitle(_ title: String, note: String) -> some View {

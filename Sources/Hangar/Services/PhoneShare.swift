@@ -36,6 +36,7 @@ extension MonitorStore {
             if stalled { r.quietSince = j.lastOutputAt }
             if failed { r.failure = RunnerCard.failureText(j) }
             r.url = j.url?.absoluteString
+            r.usual = usualSeconds(j)
         }
         out.runners = runners.map { r in
             var p = P.Runner(name: r.id, mac: r.host, state: r.state.spoken, problem: r.state.isProblem || r.restartFailed, busy: false)
@@ -72,6 +73,9 @@ extension MonitorStore {
                                       failed6h: listed.failed6h, typicalWait: listed.typicalWait, limit: runnerLimit(now: now),
                                       points: listed.points.map { .init(start: $0.start, completed: $0.completed, failed: $0.failed, running: $0.running, waiting: $0.waiting) })
         }
+
+        let insights = insights(now: now)
+        if !insights.isEmpty { out.insights = insights }
 
         // Everything that needs a person, worst first.
         var issues = (current?.problems ?? []).map { P.Issue(title: $0.title, body: $0.plain.body, since: $0.since, critical: $0.plain.critical, warning: !$0.plain.critical) }

@@ -18,18 +18,10 @@ struct ReadingView: View {
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        NavigationStack {
-            TimelineView(.periodic(from: .now, by: 5)) { context in
-                ScrollView {
-                    content(now: context.date)
-                        .padding(.horizontal, 16).padding(.bottom, 32)
-                        .frame(maxWidth: 1100).frame(maxWidth: .infinity)
-                }
-                .refreshable { await load() }
-            }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("Hangar")
-            .navigationBarTitleDisplayMode(.inline)
+        // Two sections: what is happening now, and the slower questions.
+        TabView {
+            Tab("Now", systemImage: "bolt.horizontal") { page { content(now: $0) } }
+            Tab("Insights", systemImage: "chart.bar.xaxis") { page { InsightsView(snapshot: snapshot, now: $0) } }
         }
         // Reads on opening and every 30 seconds while the app is in front.
         .task(id: phase) {
@@ -38,6 +30,22 @@ struct ReadingView: View {
                 await load()
                 try? await Task.sleep(for: .seconds(30))
             }
+        }
+    }
+
+    private func page(@ViewBuilder _ content: @escaping (Date) -> some View) -> some View {
+        NavigationStack {
+            TimelineView(.periodic(from: .now, by: 5)) { context in
+                ScrollView {
+                    content(context.date)
+                        .padding(.horizontal, 16).padding(.bottom, 32)
+                        .frame(maxWidth: 1100).frame(maxWidth: .infinity)
+                }
+                .refreshable { await load() }
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("Hangar")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
