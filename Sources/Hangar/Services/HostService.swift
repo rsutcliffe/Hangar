@@ -265,6 +265,13 @@ actor HostService {
         return try? await Shell.run("/bin/sh", ["-c", cmd], timeout: 10)
     }
 
+    /// The orchestrator's config file, for each Mac's runner budget; nil on any failure. It holds no token.
+    func orchestratorConfig(_ host: HostSpec) async -> String? {
+        let cmd = #"cat "$HOME/.config/runner-orchestrator/config.json""#
+        if let t = host.target { return try? await ssh(t, cmd, timeout: 10) }
+        return try? await Shell.run("/bin/sh", ["-c", cmd], timeout: 10)
+    }
+
     /// Replaces the orchestrator's priority file with `content`.
     func writePriority(_ host: HostSpec, content: String) async throws {
         try await writeOrchestratorFile(host, script: PriorityRule.writeScript, content: content)

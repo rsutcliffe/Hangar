@@ -27,7 +27,7 @@ extension PhoneSnapshot {
                 return .init(start: end.addingTimeInterval(Double(i - 72) * 300), completed: wave, failed: i % 17 == 3 ? 1 : 0, running: min(4, wave / 2 + 1), waiting: i % 9 == 0 ? 2 : 0)
             }
             s.activity = Activity(from: end.addingTimeInterval(-6 * 3600), to: end, doneLastHour: 26, failed6h: self == .clear ? 0 : 4,
-                                  typicalWait: "11s", points: self == .clear ? points.map { .init(start: $0.start, completed: $0.completed, failed: 0, running: $0.running, waiting: 0) } : points)
+                                  typicalWait: "11s", limit: 6, points: self == .clear ? points.map { .init(start: $0.start, completed: $0.completed, failed: 0, running: $0.running, waiting: 0) } : points)
             s.issues = []
             guard self != .clear else { return s }
             if self == .warning {

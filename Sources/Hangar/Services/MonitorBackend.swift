@@ -43,6 +43,8 @@ struct BackendSnapshot: Sendable {
     var orchestratorOtherVersion = false
     /// Set when this poll did not reach the remote Mac in `orchestratorSeenOn`.
     var orchestratorLost: OrchestratorState.Lost? = nil
+    /// Each Mac's on-demand runner budget, from the orchestrator's config; nil when it could not be read.
+    var runnerBudgets: [String: Int]? = nil
 }
 
 /// Source of raw facts and the place side effects happen. Live = GitHub + Colima, Demo = scripted.
@@ -208,6 +210,7 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
         snap.orchestratorSeenOn = orchestrator.host
         snap.orchestratorOtherVersion = orchestrator.otherVersion
         snap.orchestratorLost = orchestrator.lost
+        if let host = supplier() { snap.runnerBudgets = await hosts.orchestratorConfig(host).flatMap(RunnerLimit.budgets) }
         snap.warnings = (warnings + repoWarnings).sorted()
         snap.unreachable = unreachable.sorted()
         snap.hostLabels = lock.withLock { labels }

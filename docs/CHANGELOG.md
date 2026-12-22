@@ -13,6 +13,10 @@ Each release's notes are the section for its version below; `scripts/release.sh 
 - Charts mark the five minutes still under way: faint and dashed, with the figure "so far". The Capacity window does the
   same for the current hour.
 - The Capacity window shows each hour as a shaded cell with its figure, on one scale, in place of bars.
+- The "jobs running" chart has a dashed limit: the most on-demand runners your Macs may run at once, read from each Mac's
+  budget in the orchestrator's config and lowered while a Mac is paused.
+- iOS: a job row opens its run in GitHub's app. A job's own link was passed on to a browser, which answers 404 for a
+  private repository when not signed in.
 - Warnings that stop nothing are amber; problems that stop work stay red.
 - iOS charts: running and waiting series, and touch and hold reads one five minutes across all four.
 - The Screen Sharing menu is the same size as the controls beside it (0.1.38, not released separately).

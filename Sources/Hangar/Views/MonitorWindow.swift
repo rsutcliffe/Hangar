@@ -43,7 +43,7 @@ struct MonitorWindow: View {
                         Task { await store.choosePriority(repo) }
                     }
                     // Tall, so it sits below the work in progress.
-                    if let t = store.orchestrator?.throughputSummary(failedSteps: store.failedSteps, now: ctx.date) { ThroughputCard(summary: t) }
+                    if let t = store.orchestrator?.throughputSummary(failedSteps: store.failedSteps, now: ctx.date) { ThroughputCard(summary: t, limit: store.runnerLimit(now: ctx.date)) }
                     if !store.runners.isEmpty {
                         CollapsibleSection(.runners, title: "Runners",
                                            summary: .runners(total: store.runners.count,

@@ -7,6 +7,8 @@ struct ThroughputCard: View {
     typealias Summary = OrchestratorState.Throughput
 
     let summary: Summary
+    /// The most on-demand runners that may run now, drawn across the running chart; nil draws nothing.
+    var limit: Int? = nil
 
     /// These two are the most at once in the newest five minutes, so they are not called "now": the window's header and
     /// Up next show the queue at this moment, and can rightly read 0 while a job waited a minute ago.
@@ -26,7 +28,11 @@ struct ThroughputCard: View {
             Divider().overlay(Theme.line)
             chart("Jobs completed, per 5 minutes", \.completed, .bars, Theme.running)
             chart("Runs failed, per 5 minutes", \.failed, .bars, Theme.problem)
-            chart("Jobs running, peak per 5 minutes", \.running, .step, Theme.running)
+            chart("Jobs running, peak per 5 minutes", \.running, .step, Theme.running, level: limit)
+            if limit != nil {
+                Text("Limit: the most on-demand runners your Macs may run at once. Free memory can hold it lower.")
+                    .font(.system(size: 10)).foregroundStyle(Theme.muted)
+            }
             chart("Jobs waiting, peak per 5 minutes", \.waiting, .line, Theme.running, showsTimes: true)
             if summary.points.last.map({ OrchestratorState.isSettling($0.start, end: summary.domain.upperBound) }) == true {
                 Text(OrchestratorState.settlingNote).font(.system(size: 10)).foregroundStyle(Theme.muted)
@@ -49,9 +55,9 @@ struct ThroughputCard: View {
     }
 
     private func chart(_ title: String, _ value: KeyPath<Summary.Point, Int> & Sendable, _ style: SeriesChart.Style, _ color: Color,
-                       showsTimes: Bool = false) -> some View {
+                       showsTimes: Bool = false, level: Int? = nil) -> some View {
         SeriesChart(title: title, points: summary.points, domain: summary.domain, value: value, style: style, color: color,
-                    showsTimes: showsTimes)
+                    showsTimes: showsTimes, level: level)
     }
 
     private func failureList(of total: Int) -> some View {
@@ -109,6 +115,8 @@ private struct SeriesChart: View {
     let style: Style
     let color: Color
     let showsTimes: Bool
+    /// A limit drawn as a dashed line across the plot, and written beside the peak so it reads without the line.
+    var level: Int? = nil
     @State private var hovered: Date?
 
     private static let plotHeight: CGFloat = 34
@@ -119,16 +127,18 @@ private struct SeriesChart: View {
         // The newest bucket is still filling: its figure is "so far", and it is drawn faint and dashed (the Settling Window).
         let soFar = points.last.flatMap { settling($0) ? $0[keyPath: value] : nil }
         // Counts are whole, so the only ticks are zero and the peak; one when everything is zero.
-        let top = max(1, peak ?? 0)
+        let top = max(1, peak ?? 0, level ?? 0)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title).font(.system(size: 11))
                 Spacer()
-                Text(hovered.map { OrchestratorState.hoverText(at: $0, points: points, value: value) }
-                     ?? peak.map { "peak \($0.formatted())" + (soFar.map { " · \($0.formatted()) so far" } ?? "") } ?? "no data")
+                Text(verbatim: readOut(peak: peak, soFar: soFar))
                     .font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.muted)
             }
             Chart {
+                if let level {
+                    RuleMark(y: .value("Limit", level)).foregroundStyle(Theme.muted).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                }
                 ForEach(points, id: \.start) { p in marks(p) }
                 if let hovered { RuleMark(x: .value("Time", hovered)).foregroundStyle(Theme.muted).lineStyle(StrokeStyle(lineWidth: 1)) }
             }
@@ -166,7 +176,19 @@ private struct SeriesChart: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(OrchestratorState.spoken(title, points: points, value: value)
+                            + (level.map { ", limit \($0)" } ?? "")
                             + (points.last.map(settling) == true ? ". The newest five minutes are still under way." : ""))
+    }
+
+    /// The line beside the title: the bucket under the pointer, else the peak, the figure so far and the limit.
+    /// Built in steps: as one expression it was too much for the compiler on CI to type-check.
+    private func readOut(peak: Int?, soFar: Int?) -> String {
+        if let hovered { return OrchestratorState.hoverText(at: hovered, points: points, value: value) }
+        guard let peak else { return "no data" }
+        var text: String = "peak \(peak.formatted())"
+        if let soFar { text += " · \(soFar.formatted()) so far" }
+        if let level { text += " · limit \(level.formatted())" }
+        return text
     }
 
     private func settling(_ p: OrchestratorState.Throughput.Point) -> Bool { OrchestratorState.isSettling(p.start, end: domain.upperBound) }

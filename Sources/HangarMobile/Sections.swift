@@ -205,7 +205,11 @@ struct ActivitySection: View {
                     }
                     ActivityChart(title: "Jobs completed, per 5 minutes", activity: a, value: { $0.completed }, color: Theme.running, showsTimes: false, selected: $selected)
                     ActivityChart(title: "Runs failed, per 5 minutes", activity: a, value: { $0.failed }, color: Theme.problem, showsTimes: false, selected: $selected)
-                    ActivityChart(title: "Jobs running, peak per 5 minutes", activity: a, value: { $0.running }, color: Theme.running, showsTimes: false, selected: $selected)
+                    ActivityChart(title: "Jobs running, peak per 5 minutes", activity: a, value: { $0.running }, color: Theme.running, showsTimes: false, level: a.limit, selected: $selected)
+                    if a.limit != nil {
+                        Text("Limit: the most on-demand runners your Macs may run at once. Free memory can hold it lower.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     ActivityChart(title: "Jobs waiting, peak per 5 minutes", activity: a, value: { $0.waiting }, color: Theme.running, showsTimes: true, selected: $selected)
                     Text(settling ? "Touch and hold a chart to read one five minutes. Faint and dashed: the five minutes under way, so not final."
                                   : "Touch and hold a chart to read one five minutes.")
@@ -224,6 +228,8 @@ struct ActivityChart: View {
     var value: (PhoneSnapshot.Activity.Point) -> Int?
     var color: Color
     var showsTimes: Bool
+    /// A limit drawn as a dashed line, and written beside the peak.
+    var level: Int? = nil
     @Binding var selected: Date?
 
     private struct Bar: Identifiable { var start: Date; var count: Int; var settling: Bool; var id: Date { start } }
@@ -235,13 +241,16 @@ struct ActivityChart: View {
             return "\(time) · \(bar.count.formatted())" + (bar.settling ? " so far" : "")
         }
         if bars.isEmpty { return "no data" }
-        return "peak \(peak.formatted())" + (bars.last.flatMap { $0.settling ? " · \($0.count.formatted()) so far" : nil } ?? "")
+        var text: String = "peak \(peak.formatted())"
+        if let last = bars.last, last.settling { text += " · \(last.count.formatted()) so far" }
+        if let level { text += " · limit \(level.formatted())" }
+        return text
     }
 
     var body: some View {
         let bars = activity.points.compactMap { p in value(p).map { Bar(start: p.start, count: $0, settling: p.start.addingTimeInterval(300) >= activity.to) } }
         if !bars.isEmpty {
-            let peak = bars.map(\.count).max() ?? 0, top = max(1, peak)
+            let peak = bars.map(\.count).max() ?? 0, top = max(1, peak, level ?? 0)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title).font(.footnote)
@@ -249,6 +258,9 @@ struct ActivityChart: View {
                     Text(verbatim: readOut(bars, peak: peak)).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                 }
                 Chart {
+                    if let level {
+                        RuleMark(y: .value("Limit", level)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    }
                     ForEach(bars.filter { $0.count > 0 }) { bar in
                         RectangleMark(xStart: .value("From", bar.start), xEnd: .value("To", bar.start.addingTimeInterval(300)),
                                       yStart: .value("Zero", 0), yEnd: .value("Count", bar.count))
@@ -278,7 +290,7 @@ struct ActivityChart: View {
                 .frame(height: showsTimes ? 64 : 48)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title): peak \(peak)" + (bars.last?.settling == true ? ". The newest five minutes are still under way." : ""))
+            .accessibilityLabel("\(title): peak \(peak)" + (level.map { ", limit \($0)" } ?? "") + (bars.last?.settling == true ? ". The newest five minutes are still under way." : ""))
         }
     }
 }

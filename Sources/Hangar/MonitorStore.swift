@@ -11,6 +11,12 @@ final class MonitorStore {
     private(set) var orchestratorSeen = false
     private(set) var orchestratorOtherVersion = false
     private(set) var orchestratorLost: OrchestratorState.Lost?
+    private var runnerBudgets: [String: Int]?
+
+    /// The most on-demand runners that may run now; nil when unknown.
+    func runnerLimit(now: Date) -> Int? {
+        RunnerLimit.now(budgets: runnerBudgets, paused: Set(PauseRule.reported(orchestrator, now: now).keys))
+    }
     /// Kept across polls: GitHub's jobs for a finished run are only read for ten minutes, and the throughput card lists
     /// failures for longer than that.
     private(set) var failedSteps: [RunnerJobKey: String] = [:]
@@ -506,6 +512,8 @@ final class MonitorStore {
         orchestratorSeen = snap.orchestratorSeenOn != nil
         orchestratorOtherVersion = snap.orchestratorOtherVersion
         orchestratorLost = snap.orchestratorLost
+        // A poll that could not read the config keeps the last budgets: they change only when the config is edited.
+        if let budgets = snap.runnerBudgets { runnerBudgets = budgets }
         forgetPriorityOnceShown(now: now)
         forgetPausesOnceShown(now: now)
         failedSteps.merge(snap.failedSteps) { _, new in new }
