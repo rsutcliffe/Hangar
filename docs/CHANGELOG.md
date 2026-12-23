@@ -2,6 +2,11 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.3.2
+
+- "Why jobs waited" gives words for every reason a Mac can refuse a job; some showed as the orchestrator's own key.
+- iPad: the notes under the last six hours' charts wrap instead of being cut off.
+
 ## 0.3.1
 
 - iOS: the waiting, running and done strip stays on one row when the queue is empty.

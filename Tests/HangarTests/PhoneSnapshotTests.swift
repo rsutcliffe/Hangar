@@ -95,6 +95,11 @@ final class PhoneSnapshotTests: XCTestCase {
         XCTAssertEqual(Insights.shortDay("2026-12-22"), "22 Dec")
         XCTAssertEqual(Insights.weekday("2026-12-22"), 1)       // a Tuesday
         XCTAssertEqual(Insights.reasonLabel("something_new"), "something new")
+        // Every key the orchestrator writes has its own words.
+        for key in ["stack_limit", "memory", "waiting_empty", "solo_present", "budget", "set_max", "reserved", "idle_stop", "too_small",
+                    "paused", "backpressure", "reach", "unreachable", "pressure", "vm", "drive", "unknown"] {
+            XCTAssertNotEqual(Insights.reasonLabel(key), key.replacingOccurrences(of: "_", with: " "), key)
+        }
         XCTAssertEqual(try PhoneSnapshot.decode(PhoneSnapshot(taken: now, insights: i).encoded()).insights, i)
     }
 
