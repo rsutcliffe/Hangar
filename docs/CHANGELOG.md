@@ -2,6 +2,14 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## 0.3.4
+
+- Mac: each refresh now asks GitHub, so a new or finished job shows within one refresh instead of up to a minute later.
+- Mac: a command or SSH connection that stops responding is ended, and refreshes no longer pile up on each other.
+- Mac: the GitHub token is read again if the keychain was locked when Hangar first asked.
+- Mac: Settings fits on a small screen.
+- Mac: CPU reading on Macs with their own runners takes less time and processor.
+
 ## 0.3.3
 
 - New app icon on the Mac, iPhone and iPad.
