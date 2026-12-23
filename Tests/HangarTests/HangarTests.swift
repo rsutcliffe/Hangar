@@ -1033,6 +1033,7 @@ final class GitHubClientTests: XCTestCase {
         // The token goes only in the Authorization header, never in the URL.
         XCTAssertTrue(StubURLProtocol.seen.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer test-token" })
         XCTAssertTrue(StubURLProtocol.seen.allSatisfy { !($0.url!.absoluteString.contains("test-token")) })
+        XCTAssertTrue(StubURLProtocol.seen.allSatisfy { $0.cachePolicy == .reloadRevalidatingCacheData })
     }
 
     func testStatusCodesMapToHelpfulErrors() async {
@@ -1055,6 +1056,16 @@ final class GitHubClientTests: XCTestCase {
             let wait = until!.timeIntervalSinceNow
             XCTAssertTrue(wait > 100 && wait <= 121, "wait was \(wait)")
         } catch { XCTFail("wrong error \(error)") }
+    }
+
+    func testAFailedReleaseLookupIsNotRetriedForAQuarterOfAnHour() async {
+        let gh = GitHubService(session: StubURLProtocol.session())          // no replies: every request is a 404
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        for t in [0, 15, 899, 900] {
+            _ = await gh.latestRunnerRelease(now: start.addingTimeInterval(TimeInterval(t)))
+            _ = await gh.latestAppRelease(now: start.addingTimeInterval(TimeInterval(t)))
+        }
+        XCTAssertEqual(StubURLProtocol.seen.count, 4)                        // at 0 s and at 900 s only
     }
 
     func testLatestRunnerVersionIsCachedAndSendsNoToken() async {

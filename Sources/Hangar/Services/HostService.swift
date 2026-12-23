@@ -185,7 +185,7 @@ actor HostService {
     if [ ! -f "$1" ]; then echo NONE; exit 0; fi
     echo "H|$(hostname)"; echo "D|$(date +%s)"
     echo "N|$(sysctl -n hw.ncpu)|$(sysctl -n hw.memsize)"
-    echo "C|$(top -l 2 -n 0 -s 1 | awk '/CPU usage/ {l=$0} END {split(l,a," "); gsub("%","",a[7]); print 100-a[7]}')"
+    echo "C|$(iostat -n 0 -w 1 -c 2 | awk 'END {print 100-$3}')"
     echo "M|$(vm_stat | awk '/page size of/ {ps=$8} /^Pages active/ {a=$3} /^Pages wired down/ {w=$4} /^Pages occupied by compressor/ {c=$5} END {printf "%.0f", (a+w+c)*ps}')"
     """# + "\n" + runnerLoop.replacingOccurrences(of: "STATCMD", with: "stat -f %m")
         .replacingOccurrences(of: "PSCMD", with: "ps -axo pid=,ppid=,time=")

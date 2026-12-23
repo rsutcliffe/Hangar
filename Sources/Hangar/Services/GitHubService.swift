@@ -48,6 +48,9 @@ actor GitHubService {
     private func get(_ path: String, token: String) async throws -> Any {
         guard let url = URL(string: "https://api.github.com" + path) else { throw GitHubError.badURL }
         var req = URLRequest(url: url, timeoutInterval: 20)
+        // GitHub marks replies fresh for 60 s, so the default policy would skip it for several polls. This asks every time with
+        // the cached ETag; an authorised 304 does not count against the rate limit.
+        req.cachePolicy = .reloadRevalidatingCacheData
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
@@ -71,15 +74,20 @@ actor GitHubService {
 
     private var latestRunner: (version: String, published: Date?, fetched: Date)?
     private var latestApp: (release: AppRelease, fetched: Date)?
+    /// Last failed release lookups. They send no token, so GitHub allows 60 an hour: retrying on every poll would use them all.
+    private var runnerFailed: Date?
+    private var appFailed: Date?
+    private static let releaseRetry: TimeInterval = 15 * 60
 
     /// Latest published Hangar release, from the public endpoint with no token, cached for six hours.
     func latestAppRelease(now: Date = Date()) async -> AppRelease? {
         if let c = latestApp, now.timeIntervalSince(c.fetched) < 6 * 3600 { return c.release }
+        if let f = appFailed, now.timeIntervalSince(f) < Self.releaseRetry { return latestApp?.release }
         guard let url = URL(string: "https://api.github.com/repos/\(AppInfo.repo)/releases/latest") else { return latestApp?.release }
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         guard let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
-              let r = Self.parseAppRelease(data) else { return latestApp?.release }
+              let r = Self.parseAppRelease(data) else { appFailed = now; return latestApp?.release }
         latestApp = (r, now)
         return r
     }
@@ -96,12 +104,13 @@ actor GitHubService {
     func latestRunnerRelease(now: Date = Date()) async -> (version: String, published: Date?)? {
         if let c = latestRunner, now.timeIntervalSince(c.fetched) < 6 * 3600 { return (c.version, c.published) }
         let old = latestRunner.map { ($0.version, $0.published) }
+        if let f = runnerFailed, now.timeIntervalSince(f) < Self.releaseRetry { return old }
         guard let url = URL(string: "https://api.github.com/repos/actions/runner/releases/latest") else { return old }
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")        // no token: it is a public repo
         guard let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
               let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tag = j["tag_name"] as? String,
-              VersionCheck.parse(tag) != nil else { return old }
+              VersionCheck.parse(tag) != nil else { runnerFailed = now; return old }
         let v = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
         let published = Self.date(j["published_at"])
         latestRunner = (v, published, now)
