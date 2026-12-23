@@ -199,7 +199,8 @@ actor HostService {
     /// new connection by itself when the shared one has gone.
     static func sshArguments(target: String, command: String) -> [String] {
         ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ControlMaster=auto", "-o", "ControlPersist=120",
-         "-o", "ControlPath=~/.ssh/hangar-%C", "--", target, command]
+         "-o", "ControlPath=~/.ssh/hangar-%C",
+         "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", target, command]
     }
 
     private func colimaBin() throws -> String {

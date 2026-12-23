@@ -182,7 +182,7 @@ struct JobLink<Label: View>: View {
                 .buttonStyle(.plain)
                 .help("Open on GitHub")
                 .accessibilityHint("Opens the job on GitHub")
-                .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                .pointerStyle(.link)
         } else {
             label()
         }

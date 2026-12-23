@@ -10,10 +10,13 @@ enum Keychain {
     static func token() -> String? {
         lock.lock(); defer { lock.unlock() }
         if let c = cache { return c }
-        let v = read()
-        cache = .some(v)
+        let (status, v) = lookUp()
+        if shouldCache(status) { cache = .some(v) }
         return v
     }
+
+    /// A locked Keychain (Hangar opening at login) is not an answer: ask again on the next poll. A refusal is cached.
+    static func shouldCache(_ status: OSStatus) -> Bool { status != errSecInteractionNotAllowed }
 
     private static func invalidate() { lock.lock(); cache = nil; lock.unlock() }
 
@@ -26,14 +29,14 @@ enum Keychain {
          kSecAttrAccount as String: account]
     }
 
-    static func read() -> String? {
+    private static func lookUp() -> (OSStatus, String?) {
         var q = base
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        guard status == errSecSuccess, let data = out as? Data else { return (status, nil) }
+        return (status, String(data: data, encoding: .utf8))
     }
 
     @discardableResult

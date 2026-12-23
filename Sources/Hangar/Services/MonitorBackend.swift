@@ -63,7 +63,7 @@ protocol MonitorBackend: Sendable {
 
 enum BackendError: Error, LocalizedError {
     case notConfigured
-    var errorDescription: String? { "Open Settings (⌘,) to add your org, repos and Colima profiles" }
+    var errorDescription: String? { "Open Settings (⌘,) to check your Macs and Colima profiles" }
 }
 
 final class LiveBackend: MonitorBackend, @unchecked Sendable {

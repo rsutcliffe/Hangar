@@ -1,4 +1,5 @@
 import XCTest
+import Security
 @testable import Hangar
 
 final class FormatTests: XCTestCase {
@@ -193,7 +194,8 @@ final class SSHArgumentTests: XCTestCase {
     func testCommandsShareOneConnectionPerMac() {
         let args = HostService.sshArguments(target: "me@mini.local", command: "true")
         XCTAssertEqual(Array(args.suffix(3)), ["--", "me@mini.local", "true"])
-        for option in ["BatchMode=yes", "ConnectTimeout=5", "ControlMaster=auto", "ControlPersist=120", "ControlPath=~/.ssh/hangar-%C"] {
+        for option in ["BatchMode=yes", "ConnectTimeout=5", "ControlMaster=auto", "ControlPersist=120", "ControlPath=~/.ssh/hangar-%C",
+                       "ServerAliveInterval=5", "ServerAliveCountMax=2"] {
             XCTAssertTrue(args.contains(option), option)
         }
     }
@@ -1166,10 +1168,18 @@ final class GitHubClientTests: XCTestCase {
 final class FakeBackend: MonitorBackend, @unchecked Sendable {
     nonisolated(unsafe) var script: [Result<BackendSnapshot, Error>]
     nonisolated(unsafe) private(set) var polls = 0
+    nonisolated(unsafe) var pollDelay = 0.0
+    nonisolated(unsafe) private(set) var mostPollsAtOnce = 0
+    nonisolated(unsafe) private var pollsAtOnce = 0
+    private let pollLock = NSLock()
     init(_ script: [Result<BackendSnapshot, Error>]) { self.script = script }
     func poll(config: Config) async throws -> BackendSnapshot {
-        polls += 1
-        let r = script.isEmpty ? .failure(URLError(.badServerResponse)) : script.removeFirst()
+        let r = pollLock.withLock { () -> Result<BackendSnapshot, Error> in
+            polls += 1; pollsAtOnce += 1; mostPollsAtOnce = max(mostPollsAtOnce, pollsAtOnce)
+            return script.isEmpty ? .failure(URLError(.badServerResponse)) : script.removeFirst()
+        }
+        defer { pollLock.withLock { pollsAtOnce -= 1 } }
+        if pollDelay > 0 { try await Task.sleep(for: .seconds(pollDelay)) }
         return try r.get()
     }
     func restart(_ id: String, config: Config) async throws {}
@@ -3211,5 +3221,78 @@ final class ScreenSharingTests: XCTestCase {
         let macs = ScreenSharing.macs(hosts: ["local", "me@mac-mini.local", "me@192.168.1.5"], labels: ["me@192.168.1.5": "iMac"])
         XCTAssertEqual(macs.map(\.name), ["mac-mini", "iMac"])
         XCTAssertEqual(macs.map(\.url.absoluteString), ["vnc://me@mac-mini.local", "vnc://me@192.168.1.5"])
+    }
+}
+
+@MainActor
+final class ReviewFixTests: XCTestCase {
+    private var snapshot: BackendSnapshot {
+        BackendSnapshot(runners: [RunnerObservation(id: "runner-a", arch: .arm64, cpus: 2, memoryGB: 4, vmRunning: true, ghOnline: true,
+                                                    busy: false, job: nil, cpuPercent: 3, memUsedGB: 1, lastJobEndedAt: nil)], queue: [])
+    }
+
+    private func store(delay: Double = 0) -> (MonitorStore, FakeBackend) {
+        let b = FakeBackend(Array(repeating: .success(snapshot), count: 10))
+        b.pollDelay = delay
+        let s = MonitorStore(backend: b)
+        s.recordHistory = false
+        return (s, b)
+    }
+
+    func testOverlappingRefreshesRunOneAtATimeWithOneFollowUp() async {
+        let (s, b) = store(delay: 0.2)
+        async let first: Void = s.refresh()
+        while b.polls == 0 { await Task.yield() }          // the other two arrive while the first is reading
+        async let second: Void = s.refresh()
+        async let third: Void = s.refresh()
+        _ = await (first, second, third)
+        XCTAssertEqual(b.polls, 2)
+        XCTAssertEqual(b.mostPollsAtOnce, 1)
+    }
+
+    func testResumingARunnerPollsOnce() async throws {
+        let (s, b) = store()
+        await s.refresh()
+        s.toggleDrain("runner-a")
+        try await Task.sleep(for: .seconds(0.3))
+        let paused = b.polls
+        b.pollDelay = 0.1
+        s.toggleDrain("runner-a")
+        try await Task.sleep(for: .seconds(0.6))
+        XCTAssertEqual(b.polls, paused + 1)
+    }
+
+    func testDemoModeLeavesTheSavedActivityTimesAlone() async {
+        let before = UserDefaults.standard.dictionary(forKey: "lastActive") as NSDictionary?
+        let s = MonitorStore(backend: DemoBackend(scenario: .stalled))
+        s.recordHistory = false
+        await s.refresh()
+        XCTAssertEqual(UserDefaults.standard.dictionary(forKey: "lastActive") as NSDictionary?, before)
+    }
+
+    func testALockedKeychainIsAskedAgain() {
+        XCTAssertFalse(Keychain.shouldCache(errSecInteractionNotAllowed))
+        XCTAssertTrue(Keychain.shouldCache(errSecSuccess))
+        XCTAssertTrue(Keychain.shouldCache(errSecItemNotFound))
+        XCTAssertTrue(Keychain.shouldCache(errSecUserCanceled))
+    }
+
+    func testAChildThatIgnoresTheTimeoutIsKilled() async {
+        let start = Date()
+        do {
+            _ = try await Shell.run("/bin/sh", ["-c", "trap '' TERM; sleep 30"], timeout: 1)
+            XCTFail("expected a timeout")
+        } catch { XCTAssertEqual(error as? ShellError, .timedOut) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+    }
+
+    func testCancellingTheTaskEndsTheChild() async throws {
+        let start = Date()
+        let task = Task { try await Shell.run("/bin/sleep", ["30"]) }
+        try await Task.sleep(for: .seconds(0.3))
+        task.cancel()
+        let result = await task.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
     }
 }

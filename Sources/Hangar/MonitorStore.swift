@@ -89,6 +89,8 @@ final class MonitorStore {
         (UserDefaults.standard.dictionary(forKey: "lastActive") as? [String: Double] ?? [:]).mapValues(Date.init(timeIntervalSince1970:))
     }()
     private var pollTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
+    private var refreshAgain = false
     var windowVisible = true
 
     init(backend: MonitorBackend) { self.backend = backend }
@@ -130,10 +132,24 @@ final class MonitorStore {
         }
     }
 
+    /// One poll at a time. A call made during a poll asks for one more after it, and waits for that one.
     func refresh() async {
-        let config = Config.load()
-        await poll(config: config)
-        await shareWithPhone(config: config)
+        if let running = refreshTask {
+            refreshAgain = true
+            await running.value
+            return
+        }
+        let task = Task {
+            repeat {
+                refreshAgain = false
+                let config = Config.load()
+                await poll(config: config)
+                await shareWithPhone(config: config)
+            } while refreshAgain
+            refreshTask = nil
+        }
+        refreshTask = task
+        await task.value
     }
 
     /// Writes the reading for the iPhone and iPad app, failed polls included, so it never shows old good news as current.
@@ -397,7 +413,7 @@ final class MonitorStore {
         let problems = ProblemBadge.count(out, outages: outageTracker.outages)
         NSApplication.shared.dockTile.badgeLabel = ProblemBadge.label(problems)
         notifier.setBadge(problems)
-        UserDefaults.standard.set(lastActive.mapValues(\.timeIntervalSince1970), forKey: "lastActive")
+        if recordHistory { UserDefaults.standard.set(lastActive.mapValues(\.timeIntervalSince1970), forKey: "lastActive") }
     }
 
     /// Adds on-demand failures to the list, under the set's name, and returns those to notify about: new ones that are not
@@ -492,8 +508,8 @@ final class MonitorStore {
             if r.state == .idle { i.paused = true; stopService(id, config: config) }
             intents[id] = i
             setState(id, i.paused ? .paused : r.state, draining: true)
+            if !i.paused { Task { await refresh() } }       // a stopped service refreshes when it has stopped
         }
-        if i.draining || i.paused || !i.draining { Task { await refresh() } }
     }
 
     /// Non-urgent notices go out once, and wait while quiet hours are on. They are shown as notes on the card regardless.
