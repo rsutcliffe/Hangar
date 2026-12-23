@@ -77,7 +77,9 @@ struct Insights: Codable, Equatable, Sendable {
                      "budget": "All its runner slots in use", "set_max": "The project's own limit",
                      "reserved": "Held for the priority project", "idle_stop": "Its VM was stopping",
                      "too_small": "Job too big for this Mac", "paused": "Paused", "backpressure": "Refused: the Mac was overloaded",
-                     "reach": "Refused: could not reach GitHub"]
+                     "reach": "Refused: could not reach GitHub", "unreachable": "Refused: could not be reached",
+                     "pressure": "Refused: memory under pressure", "vm": "Refused: its VM was not ready",
+                     "drive": "Refused: its drive was not connected", "unknown": "Refused: for another reason"]
         return known[key] ?? key.replacingOccurrences(of: "_", with: " ")
     }
 

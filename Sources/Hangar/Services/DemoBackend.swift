@@ -124,7 +124,7 @@ final class DemoBackend: MonitorBackend, @unchecked Sendable {
                       sets: ["web-stack": .init(runs: 18 + back, waitP50Sec: 25, waitP90Sec: 140 + back * 10, failed: back % 3, memoryKills: 0,
                                                 waitSamplesSec: back == 0 ? [12, 25, 25, 80, 140] : nil),
                              "web-plain": .init(runs: 31, waitP50Sec: 8, waitP90Sec: 35, failed: 1, memoryKills: 0, waitSamplesSec: back == 0 ? [5, 8, 35] : nil)],
-                      hosts: ["mac-mini": .init(refusedSec: ["pressure": 300 + back * 60, "backpressure": 120], noRoomSec: ["slots": 600], hungReleased: 0, failedStarts: back == 0 ? 1 : 0),
+                      hosts: ["mac-mini": .init(refusedSec: ["pressure": 300 + back * 60, "backpressure": 120], noRoomSec: ["budget": 600], hungReleased: 0, failedStarts: back == 0 ? 1 : 0),
                               "studio": .init(refusedSec: ["reach": back == 0 ? 840 : 0], noRoomSec: [:], hungReleased: 0, failedStarts: 0)])
             })
     }

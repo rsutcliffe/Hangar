@@ -209,13 +209,11 @@ struct ActivitySection: View {
                     ActivityChart(title: "Runs failed, per 5 minutes", activity: a, value: { $0.failed }, color: Theme.problem, showsTimes: false, selected: $selected)
                     ActivityChart(title: "Jobs running, peak per 5 minutes", activity: a, value: { $0.running }, color: Theme.running, showsTimes: false, level: a.limit, selected: $selected)
                     if a.limit != nil {
-                        Text("Limit: the most on-demand runners your Macs may run at once. Free memory can hold it lower.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        InsightText.note("Limit: the most on-demand runners your Macs may run at once. Free memory can hold it lower.")
                     }
                     ActivityChart(title: "Jobs waiting, peak per 5 minutes", activity: a, value: { $0.waiting }, color: Theme.running, showsTimes: true, selected: $selected)
-                    Text(settling ? "Touch and hold a chart to read one five minutes. Faint and dashed: the five minutes under way, so not final."
-                                  : "Touch and hold a chart to read one five minutes.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    InsightText.note(settling ? "Touch and hold a chart to read one five minutes. Faint and dashed: the five minutes under way, so not final."
+                                              : "Touch and hold a chart to read one five minutes.")
                 }
                 .padding(16)
             }
