@@ -49,6 +49,7 @@ struct CapacityView: View {
                     Text("now").font(.system(size: 10)).foregroundStyle(Theme.muted)
                 }
             }
+            LongHistorySection(history: store.longHistory, now: now)
             failuresSection
         }
         .padding(20)

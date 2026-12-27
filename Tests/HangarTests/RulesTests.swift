@@ -823,3 +823,29 @@ final class LogTests: XCTestCase {
     }
 }
 
+final class LongHistoryTests: XCTestCase {
+    private var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }
+
+    func testADayAddsUpItsHoursAndOldOnesAreDropped() {
+        let noon = Date(timeIntervalSince1970: 1_800_014_400)
+        var log = LongHistory()
+        log.record(at: noon.addingTimeInterval(-91 * 86400), running: 9, queueLength: 9, longestWait: 9)
+        log.record(at: noon, running: 1, queueLength: 2, longestWait: 60)
+        log.record(at: noon.addingTimeInterval(3600), running: 3, queueLength: 1, longestWait: 30)
+        XCTAssertEqual(log.hours.count, 2)
+        let days = log.days(30, now: noon.addingTimeInterval(3600), calendar: utc)
+        XCTAssertEqual(days.map(\.averageRunning), [2]); XCTAssertEqual(days.first?.peakQueue, 2); XCTAssertEqual(days.first?.longestWaitSeconds, 60)
+    }
+
+    func testItIsSavedBesideTheDaysHistoryAndReadsBack() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("long-\(UUID().uuidString)/utilisation.json")
+        let beside = LongHistory.beside(url)
+        XCTAssertEqual(beside?.deletingLastPathComponent(), url.deletingLastPathComponent())
+        var log = LongHistory()
+        log.record(at: Date(), running: 1, queueLength: 0, longestWait: 0)
+        log.save(to: beside)
+        XCTAssertEqual(LongHistory.load(from: beside), log)
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+}
+
