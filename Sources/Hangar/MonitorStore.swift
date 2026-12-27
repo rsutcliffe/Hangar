@@ -8,11 +8,11 @@ final class MonitorStore {
     private(set) var runners: [Runner] = []
     private(set) var queue: [QueuedJob] = []
     private(set) var onDemand: [OnDemandRunner] = []
-    private(set) var orchestrator: OrchestratorState?
-    private(set) var orchestratorSeen = false
-    private(set) var orchestratorOtherVersion = false
-    private(set) var orchestratorLost: OrchestratorState.Lost?
-    private(set) var runnerBudgets: [String: Int]?
+    var orchestrator: OrchestratorState?
+    var orchestratorSeen = false
+    var orchestratorOtherVersion = false
+    var orchestratorLost: OrchestratorState.Lost?
+    var runnerBudgets: [String: Int]?
 
     /// The most on-demand runners that may run now; nil when unknown.
     func runnerLimit(now: Date) -> Int? {
@@ -20,21 +20,21 @@ final class MonitorStore {
     }
     /// Kept across polls: GitHub's jobs for a finished run are only read for ten minutes, and the throughput card lists
     /// failures for longer than that.
-    private(set) var failedSteps: [RunnerJobKey: String] = [:]
+    var failedSteps: [RunnerJobKey: String] = [:]
     /// What was last asked about priority, until the orchestrator's report shows it.
-    private var priorityAsked: PriorityAsk?
-    private var priorityWriteError: String?
+    var priorityAsked: PriorityAsk?
+    var priorityWriteError: String?
     /// The latest write, so the next one can follow it, and how many are still going.
-    private var priorityWrite: Task<Void, Error>?
-    private var priorityWrites = 0
+    var priorityWrite: Task<Void, Error>?
+    var priorityWrites = 0
     /// What was last asked about each Mac's pause, until the orchestrator's report shows it; the same shape as priority's.
-    private var pauseAsks: [String: PauseAsk] = [:]
-    private var pauseWriteErrors: [String: String] = [:]
-    private var pauseWrite: Task<Void, Error>?
-    private var pauseWrites = 0
+    var pauseAsks: [String: PauseAsk] = [:]
+    var pauseWriteErrors: [String: String] = [:]
+    var pauseWrite: Task<Void, Error>?
+    var pauseWrites = 0
     /// How often the orchestrator's file alone is read while a choice is unconfirmed. A test sets it short.
     var priorityReadInterval: TimeInterval = 5
-    private var orchestratorAnnouncer = OrchestratorAnnouncer()
+    var orchestratorAnnouncer = OrchestratorAnnouncer()
     let startedAt = Date()
     private(set) var lastUpdated: Date?
     private(set) var errorMessage: String?
@@ -61,17 +61,11 @@ final class MonitorStore {
         Freshness.isStale(lastSuccess: lastSuccess, now: now, pollSeconds: Config.load().pollSeconds, consecutiveFailures: consecutiveFailures)
     }
 
-    private let backend: MonitorBackend
-    private let notifier = NotificationService()
+    let backend: MonitorBackend
+    let notifier = NotificationService()
     private var intents: [String: RunnerIntent] = [:]
     private var awaitingResult = PendingSuccesses()
-    private var failureSeen: [Int: Date] = [:]          // job id -> first seen failed
-    private var dismissedFailures: Set<Int> = []
-    private var quietFailures: Set<Int> = []              // job ids that failed again: shown on the card, no notification
-    private var history: [String: [Double]] = [:]
-    private var runnerCPUHistory: [String: [Double]] = [:]      // last 3 per-runner CPU samples
-    private var lastEnded: [String: Date] = [:]
-    private var lastSeen: [String: Date] = [:]
+    private var memory = RunnerMemory.load()
     private(set) var outageTracker = OutageTracker()
     /// Runners left off the window: offline with nothing heard from them for a day.
     private(set) var hiddenStale = 0
@@ -89,9 +83,6 @@ final class MonitorStore {
     private var staleHeld: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "heldRunners") ?? [])
     private(set) var utilisation = UtilisationLog.load()
     var recordHistory = true
-    private var lastActive: [String: Date] = {
-        (UserDefaults.standard.dictionary(forKey: "lastActive") as? [String: Double] ?? [:]).mapValues(Date.init(timeIntervalSince1970:))
-    }()
     private var pollTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var refreshAgain = false
@@ -158,7 +149,7 @@ final class MonitorStore {
     }
 
     /// Writes the reading for the iPhone and iPad app, failed polls included, so it never shows old good news as current.
-    private func shareWithPhone(config: Config) async {
+    func shareWithPhone(config: Config) async {
         guard config.shareWithPhone, recordHistory, CloudSnapshot.containerID != nil else { return }
         let next = phoneSnapshot(now: Date()), previous = share.last
         guard PhoneShare.due(next, after: previous) else { return }
@@ -204,106 +195,6 @@ final class MonitorStore {
         }
     }
 
-    func priorityStatus(now: Date) -> PriorityStatus {
-        PriorityRule.status(state: orchestrator, asked: priorityAsked, writeError: priorityWriteError, now: now)
-    }
-
-    /// Asks the orchestrator to put `repo` first, or with nil to stop, then reads its file until it says so. A poll also asks
-    /// GitHub and may be slow or fail, so it is not waited for. A later choice takes over from this one.
-    func choosePriority(_ repo: String?) async {
-        let now = Date()
-        if let repo, !PriorityRule.choices(state: orchestrator, now: now).contains(repo) { return }
-        let config = Config.load(), ask = PriorityAsk(repo: repo, since: now)
-        priorityAsked = ask; priorityWriteError = nil
-        // One write at a time, in the order chosen: the last choice is the last thing written. One already overtaken is skipped.
-        let previous = priorityWrite
-        let write = Task { [backend] in
-            _ = await previous?.result
-            guard priorityAsked == ask else { return }
-            try await backend.setPriority(repo, config: config)
-        }
-        priorityWrite = write
-        priorityWrites += 1
-        do {
-            try await write.value
-            priorityWrites -= 1
-        } catch {
-            priorityWrites -= 1
-            guard priorityAsked == ask else { return }
-            priorityWriteError = Self.writeErrorText(error)
-            return
-        }
-        while priorityAsked == ask, Date().timeIntervalSince(ask.since) < PriorityRule.confirmWithin {
-            try? await Task.sleep(for: .seconds(priorityReadInterval))
-            if Task.isCancelled { return }
-            guard let state = await backend.readOrchestrator(config: config), priorityAsked == ask else { continue }
-            orchestrator = Self.newer(held: orchestrator, polled: state)
-            forgetPriorityOnceShown(now: Date())
-            await shareWithPhone(config: config)
-        }
-    }
-
-    /// A confirmed choice is forgotten, so that priority ending later does not read as a failure to apply it.
-    private func forgetPriorityOnceShown(now: Date) {
-        // Not while a write is going: choosing what is already on matches at once, and a write that then fails must still be said.
-        if let ask = priorityAsked, priorityWrites == 0, priorityWriteError == nil,
-           PriorityRule.confirms(orchestrator, ask.repo, now: now) { priorityAsked = nil }
-    }
-
-    /// Why a write to the orchestrator's Mac failed, in one line: the last line of what the command said.
-    private static func writeErrorText(_ error: Error) -> String {
-        if case ShellError.failed(_, let message) = error {
-            return message.split(separator: "\n").last.map(String.init) ?? "the command failed"
-        }
-        return (error as? LocalizedError)?.errorDescription ?? "the command failed"
-    }
-
-    func pauseLines(now: Date) -> [PauseStatus] {
-        PauseRule.lines(state: orchestrator, asks: pauseAsks, writeErrors: pauseWriteErrors, now: now)
-    }
-
-    /// Asks the orchestrator to pause `host` as `entry` says, or with nil to resume it, then reads its file until it says so.
-    /// The whole set of paused Macs is written each time, worked out when the write starts, so two choices made close
-    /// together both hold. A later choice for the same Mac takes over from this one.
-    func choosePause(_ host: String, entry: PauseEntry?) async {
-        let now = Date()
-        guard PauseRule.hosts(state: orchestrator, now: now).contains(host) else { return }
-        let config = Config.load(), ask = PauseAsk(host: host, entry: entry, since: now)
-        pauseAsks[host] = ask; pauseWriteErrors[host] = nil
-        // One write at a time, in the order chosen. One already overtaken for its Mac is skipped: the later write carries it.
-        let previous = pauseWrite
-        let write = Task { [backend] in
-            _ = await previous?.result
-            guard pauseAsks[host] == ask else { return }
-            let pauses = PauseRule.merged(state: orchestrator, asks: Array(pauseAsks.values), failed: Set(pauseWriteErrors.keys), now: Date())
-            try await backend.setPauses(pauses, config: config)
-        }
-        pauseWrite = write
-        pauseWrites += 1
-        do {
-            try await write.value
-            pauseWrites -= 1
-        } catch {
-            pauseWrites -= 1
-            if pauseAsks[host] == ask { pauseWriteErrors[host] = Self.writeErrorText(error) }
-            return
-        }
-        while pauseAsks[host] == ask, Date().timeIntervalSince(ask.since) < PauseRule.confirmWithin {
-            try? await Task.sleep(for: .seconds(priorityReadInterval))
-            if Task.isCancelled { return }
-            guard let state = await backend.readOrchestrator(config: config), pauseAsks[host] == ask else { continue }
-            orchestrator = Self.newer(held: orchestrator, polled: state)
-            forgetPausesOnceShown(now: Date())
-            await shareWithPhone(config: config)
-        }
-    }
-
-    /// A confirmed choice is forgotten, so that a timed pause ending later does not read as a failure to apply it.
-    private func forgetPausesOnceShown(now: Date) {
-        guard pauseWrites == 0 else { return }        // as for priority: not while a write is going
-        pauseAsks = pauseAsks.filter { pauseWriteErrors[$0.key] != nil || !PauseRule.confirms(orchestrator, $0.value, now: now) }
-    }
-
     private func apply(_ snapshot: BackendSnapshot, config: Config, now: Date) {
         var snap = snapshot
         for host in Set(snap.runners.map(\.host)) {
@@ -340,24 +231,24 @@ final class MonitorStore {
             var obs = o
             let showDisk = o.diskFreeKB == nil || diskOwner[Self.diskKey(o)] == o.id
             let showMemory = o.hostMemory != nil && memoryOwner[o.host] == o.id
-            var h = history[o.id, default: []]; h.append(o.cpuPercent); history[o.id] = Array(h.suffix(10))
+            var h = memory.history[o.id, default: []]; h.append(o.cpuPercent); memory.history[o.id] = Array(h.suffix(10))
             var intent = intents[o.id] ?? RunnerIntent()
 
             if let j = obs.job, j.failedStep != nil || j.exitCode != nil {
-                if dismissedFailures.contains(j.id) { obs.job = nil }
-                else if failureSeen[j.id] == nil {
-                    failureSeen[j.id] = min(now, j.lastOutputAt)                // hold counts from when it failed
+                if memory.dismissedFailures.contains(j.id) { obs.job = nil }
+                else if memory.failureSeen[j.id] == nil {
+                    memory.failureSeen[j.id] = min(now, j.lastOutputAt)                // hold counts from when it failed
                     jobHistory.recordFailure(jobKey: j.historyKey, runner: o.id)
                     let record = FailureRecord(jobID: j.id, runner: o.id, repo: j.repo, workflow: j.workflow, job: j.jobName,
                                                stepName: j.failedStepName, stepNumber: j.failedStep, at: min(now, j.lastOutputAt),
                                                url: j.url?.absoluteString)
-                    if failures.isRepeat(record) { quietFailures.insert(j.id) }
+                    if failures.isRepeat(record) { memory.quietFailures.insert(j.id) }
                     failures.record(record, now: now)
                 }
             }
-            let seen = obs.job.flatMap { failureSeen[$0.id] }
-            if let c = o.runnerCPU { runnerCPUHistory[o.id] = Array((runnerCPUHistory[o.id, default: []] + [c]).suffix(3)) }
-            let cpuAvg = Self.average(runnerCPUHistory[o.id] ?? [], minimum: 2)
+            let seen = obs.job.flatMap { memory.failureSeen[$0.id] }
+            if let c = o.runnerCPU { memory.runnerCPUHistory[o.id] = Array((memory.runnerCPUHistory[o.id, default: []] + [c]).suffix(3)) }
+            let cpuAvg = Self.average(memory.runnerCPUHistory[o.id] ?? [], minimum: 2)
             var state = StateRules.derive(obs, intent: intent, failureSeenAt: seen, now: now, stallThreshold: config.stallThreshold,
                                           runnerCPUAvg: cpuAvg)
             if let since = intent.restartingSince, state != .restarting {
@@ -385,20 +276,20 @@ final class MonitorStore {
             let longRun = (state == .running || state == .stalled) ? shown.flatMap { jobHistory.longRunFactor(jobKey: $0.historyKey, elapsed: now.timeIntervalSince($0.startedAt)) } : nil
             let streak = StreakRule.shown(jobHistory.streak(runner: o.id), lastFailure: failures.lastFailure(runner: o.id), now: now)
             notices(o, showDisk: showDisk, showMemory: showMemory, longRun: longRun, streak: streak, job: shown, config: config, now: now)
-            if let p = runners.first(where: { $0.id == o.id }), p.job != nil, shown == nil, state != .restarting { lastEnded[o.id] = now }
+            if let p = runners.first(where: { $0.id == o.id }), p.job != nil, shown == nil, state != .restarting { memory.lastEnded[o.id] = now }
             if let j = shown {
                 let silent = Int(now.timeIntervalSince(j.lastOutputAt) / 60)
                 if state == .stalled { notifier.notify(.stalled, jobId: j.id, runner: o.id, job: j, silentMinutes: silent) }
-                if state == .failed, !quietFailures.contains(j.id) { notifier.notify(.failed, jobId: j.id, runner: o.id, job: j, silentMinutes: 0) }
+                if state == .failed, !memory.quietFailures.contains(j.id) { notifier.notify(.failed, jobId: j.id, runner: o.id, job: j, silentMinutes: 0) }
             }
             let stalled = runners.first { $0.id == o.id && $0.state == .stalled }?.job?.id
             recovered += NotificationIDs.recovered(runner: o.id, state: state, stalledJob: stalled, job: shown?.id)
             if outageTracker.observe(id: o.id, state: state) { notifier.notifyOffline(runner: o.id, host: o.host) }
-            if o.listenerRunning || o.busy { lastActive[o.id] = now }
-            if StaleRule.isStale(state: state, lastActive: lastActive[o.id], now: now) { hidden += 1; continue }
+            if o.listenerRunning || o.busy { memory.lastActive[o.id] = now }
+            if StaleRule.isStale(state: state, lastActive: memory.lastActive[o.id], now: now) { hidden += 1; continue }
             out.append(Runner(id: o.id, arch: o.arch, cpus: o.cpus, memoryGB: o.memoryGB, state: state,
-                              draining: intent.draining, job: shown, cpuHistory: history[o.id] ?? [],
-                              memUsedGB: o.memUsedGB, lastJobEndedAt: o.lastJobEndedAt ?? lastEnded[o.id],
+                              draining: intent.draining, job: shown, cpuHistory: memory.history[o.id] ?? [],
+                              memUsedGB: o.memUsedGB, lastJobEndedAt: o.lastJobEndedAt ?? memory.lastEnded[o.id],
                               failedAt: seen, host: o.host, standby: o.standby, runnerCPU: cpuAvg,
                               restartFailed: failedRestarts.contains(o.id), diskFreeKB: showDisk ? o.diskFreeKB : nil, diskUsedPct: showDisk ? o.diskUsedPct : nil, diskIsVM: !o.native, held: intent.held, hostMemory: showMemory ? o.hostMemory : nil,
                               version: o.version, latestVersion: snap.latestRunner, latestPublished: snap.latestRunnerPublished, usualSeconds: shown.flatMap { jobHistory.median(jobKey: $0.historyKey) }, longRunFactor: longRun, failStreak: streak))
@@ -408,7 +299,7 @@ final class MonitorStore {
         for done in awaitingResult.resolve(jobs: snap.jobOutcomes, runs: snap.runOutcomes, now: now) {
             jobHistory.recordSuccess(jobKey: done.jobKey, runner: done.runner, seconds: done.seconds)
         }
-        prune(snap, carried: out, now: now)
+        memory.prune(seen: snap.runners, carried: out, now: now)
         if recordHistory {
             let longest = queue.map { now.timeIntervalSince($0.queuedAt) }.max() ?? 0
             utilisation.record(at: now, runners: out.filter { $0.state != .unreachable }.map { ($0.id, $0.job != nil && ($0.state == .running || $0.state == .stalled)) },
@@ -424,15 +315,15 @@ final class MonitorStore {
             if savedJobHistory != jobHistory { jobHistory.save(); savedJobHistory = jobHistory }
             if savedFailures != failures { failures.save(); savedFailures = failures }
         }
-        for r in out { lastSeen[r.id] = now }
-        out += HostRetention.carryOver(previous: runners, current: out, unreachable: Set(snap.unreachable), lastSeen: lastSeen)
+        for r in out { memory.lastSeen[r.id] = now }
+        out += HostRetention.carryOver(previous: runners, current: out, unreachable: Set(snap.unreachable), lastSeen: memory.lastSeen)
         runners = out
         orchestratorNotices(snap, config: config, now: now)        // last, so runner alerts reach the burst cap first
         lastUpdated = now
         let problems = ProblemBadge.count(out, outages: outageTracker.outages)
         NSApplication.shared.dockTile.badgeLabel = ProblemBadge.label(problems)
         notifier.setBadge(problems)
-        if recordHistory { UserDefaults.standard.set(lastActive.mapValues(\.timeIntervalSince1970), forKey: "lastActive") }
+        if recordHistory { UserDefaults.standard.set(memory.lastActive.mapValues(\.timeIntervalSince1970), forKey: "lastActive") }
     }
 
     /// Adds on-demand failures to the list, under the set's name, and returns those to notify about: new ones that are not
@@ -501,7 +392,7 @@ final class MonitorStore {
 
     func restart(_ id: String) {
         guard let r = runners.first(where: { $0.id == id }), r.state != .restarting, r.state != .unreachable else { return }
-        if let j = r.job { dismissedFailures.insert(j.id) }
+        if let j = r.job { memory.dismissedFailures.insert(j.id) }
         var i = intents[id] ?? RunnerIntent()
         i.restartingSince = Date(); i.paused = false; i.draining = false
         failedRestarts.remove(id)
@@ -548,33 +439,6 @@ final class MonitorStore {
         once("long", active: longRun != nil, title: "Job running long", body: "\(o.id): a job is taking \(String(format: "%.1f", longRun ?? 0))x longer than usual.")
     }
 
-    private func orchestratorNotices(_ snap: BackendSnapshot, config: Config, now: Date) {
-        orchestrator = Self.newer(held: orchestrator, polled: snap.orchestrator)
-        orchestratorSeen = snap.orchestratorSeenOn != nil
-        orchestratorOtherVersion = snap.orchestratorOtherVersion
-        orchestratorLost = snap.orchestratorLost
-        // A poll that could not read the config keeps the last budgets: they change only when the config is edited.
-        if let budgets = snap.runnerBudgets { runnerBudgets = budgets }
-        forgetPriorityOnceShown(now: now)
-        forgetPausesOnceShown(now: now)
-        failedSteps.merge(snap.failedSteps) { _, new in new }
-        if failedSteps.count > 500 { failedSteps = snap.failedSteps }       // far more than the 20 failures the file keeps
-        // Polls are at most the interval apart (60 s with the window hidden); two more minutes covers a slow one.
-        let due = orchestratorAnnouncer.due(state: orchestrator, seen: orchestratorSeen, otherVersion: orchestratorOtherVersion,
-                                            lost: orchestratorLost, startedAt: startedAt, now: now, awake: ProcessInfo.processInfo.systemUptime,
-                                            maxGap: TimeInterval(max(config.pollSeconds, 60) + 120),
-                                            quiet: QuietHours.isQuiet(now, config: config))
-        for n in due { notifier.notifyNotice(key: n.key, title: n.title, body: n.body, critical: n.critical) }
-    }
-
-    /// A poll reads the file when it starts and then waits on GitHub, so a read made meanwhile can be newer than what it
-    /// brings. A much later heartbeat than the poll's is a clock that was set back, so the poll is believed then.
-    static func newer(held: OrchestratorState?, polled: OrchestratorState?) -> OrchestratorState? {
-        guard let held, let polled else { return polled }
-        let ahead = held.heartbeat.timeIntervalSince(polled.heartbeat)
-        return ahead > 0 && ahead < OrchestratorState.staleAfter ? held : polled
-    }
-
     private func stopService(_ id: String, config: Config) {
         Task {
             await perform {
@@ -594,20 +458,6 @@ final class MonitorStore {
         do { try await op() } catch { failure = Self.writeErrorText(error) }
         await refresh()
         if let failure { errorMessage = failure }
-    }
-
-    /// Forgets what is no longer needed about runners and jobs that have gone, so these do not grow while Hangar stays open.
-    private func prune(_ snap: BackendSnapshot, carried: [Runner], now: Date) {
-        let ids = Set(snap.runners.map(\.id)).union(carried.map(\.id))
-        history = history.filter { ids.contains($0.key) }
-        runnerCPUHistory = runnerCPUHistory.filter { ids.contains($0.key) }
-        lastEnded = lastEnded.filter { ids.contains($0.key) }
-        lastSeen = lastSeen.filter { ids.contains($0.key) }
-        lastActive = lastActive.filter { now.timeIntervalSince($0.value) <= StaleRule.window }     // older reads the same as none
-        let jobs = Set(snap.runners.compactMap { $0.job?.id })
-        failureSeen = failureSeen.filter { jobs.contains($0.key) || now.timeIntervalSince($0.value) < 24 * 3600 }
-        dismissedFailures.formIntersection(jobs.union(failureSeen.keys))
-        quietFailures.formIntersection(jobs.union(failureSeen.keys))
     }
 
     private func setState(_ id: String, _ s: RunnerState, draining: Bool? = nil) {
