@@ -59,7 +59,7 @@ actor GitHubService {
     /// Whether each completed run in the last `jobs` read succeeded.
     func outcomes(owner: String, repo: String) -> [Int: Bool] { finished["\(owner)/\(repo)"] ?? [:] }
 
-    private func get(_ path: String, token: String) async throws -> Any {
+    private func get(_ path: String, token: String) async throws -> Data {
         guard let url = URL(string: "https://api.github.com" + path) else { throw GitHubError.badURL }
         var req = URLRequest(url: url, timeoutInterval: 20)
         // Asks every time with the last ETag; an authorised 304 does not count against the rate limit.
@@ -78,8 +78,8 @@ actor GitHubService {
                 if cached.count >= 500 { cached.removeAll() }        // shortcut: drops all; evict by age if runs churn past this
                 cached[path] = (etag, data)
             }
-            return try JSONSerialization.jsonObject(with: data)
-        case 304 where known != nil: return try JSONSerialization.jsonObject(with: known!.data)
+            return data
+        case 304 where known != nil: return known!.data
         case 401: throw GitHubError.unauthorized
         case 403, 429:
             let h = resp as? HTTPURLResponse
@@ -114,11 +114,9 @@ actor GitHubService {
     }
 
     static func parseAppRelease(_ data: Data) -> AppRelease? {
-        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = j["tag_name"] as? String, VersionCheck.parse(tag) != nil,
-              j["draft"] as? Bool != true, j["prerelease"] as? Bool != true,
-              let page = (j["html_url"] as? String).flatMap(GitHubLink.safe) else { return nil }
-        return AppRelease(version: tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV")), name: j["name"] as? String ?? "", url: page)
+        guard let j = try? decode(ReleaseReply.self, data), let tag = j.tagName, VersionCheck.parse(tag) != nil,
+              j.draft != true, j.prerelease != true, let page = j.htmlUrl.flatMap(GitHubLink.safe) else { return nil }
+        return AppRelease(version: tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV")), name: j.name ?? "", url: page)
     }
 
     /// Latest actions/runner release, from a public endpoint, cached for six hours. nil if it cannot be read.
@@ -130,10 +128,10 @@ actor GitHubService {
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")        // no token: it is a public repo
         guard let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
-              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tag = j["tag_name"] as? String,
+              let j = try? Self.decode(ReleaseReply.self, data), let tag = j.tagName,
               VersionCheck.parse(tag) != nil else { runnerFailed = now; return old }
         let v = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-        let published = Self.date(j["published_at"])
+        let published = Self.date(j.publishedAt)
         latestRunner = (v, published, now)
         return (v, published)
     }
@@ -144,10 +142,10 @@ actor GitHubService {
         let path = "/repos/\(owner)/\(repo)/actions/runners?per_page=100"
         var out: [GHRunner] = []
         for page in 1...10 {
-            let json = try await get(page == 1 ? path : path + "&page=\(page)", token: token)
-            let found = Self.parseRunners(json)
+            let reply = try Self.decode(RunnersReply.self, try await get(page == 1 ? path : path + "&page=\(page)", token: token))
+            let found = Self.runners(in: reply)
             out += found
-            if found.isEmpty || out.count >= (json as? [String: Any])?["total_count"] as? Int ?? 0 { break }
+            if found.isEmpty || out.count >= reply.totalCount ?? 0 { break }
         }
         return out
     }
@@ -164,10 +162,10 @@ actor GitHubService {
         // The 20 newest runs hold what is running and what just failed. Queued and in-progress runs are each asked for on their
         // own: a repo that pushes often moves an old run out of the newest 20 while it still waits or runs (a half-hour browser
         // suite did, and its runner showed "Running a job" with no job).
-        var runs = Self.parseRuns(try await get(base + "?per_page=20", token: token))
+        var runs = try Self.parseRuns(try await get(base + "?per_page=20", token: token))
         var known = Set(runs.map(\.id))
         for status in ["queued", "in_progress"] {
-            let more = Self.parseRuns(try await get(base + "?status=\(status)&per_page=100", token: token)).filter { !known.contains($0.id) }
+            let more = try Self.parseRuns(try await get(base + "?status=\(status)&per_page=100", token: token)).filter { !known.contains($0.id) }
             known.formUnion(more.map(\.id))
             runs += more
         }
@@ -217,7 +215,7 @@ actor GitHubService {
     }
 
     private func jobList(_ run: Run, base: String, repo: String, token: String) async throws -> [GHJob] {
-        Self.parseJobs(try await get(base + "/\(run.id)/jobs?per_page=100", token: token), repo: repo, run: run)
+        try Self.parseJobs(try await get(base + "/\(run.id)/jobs?per_page=100", token: token), repo: repo, run: run)
     }
 
     /// A job can run on, and end, without its run's `updated_at` moving, so a run with a running job is not kept.
@@ -233,46 +231,70 @@ actor GitHubService {
         var prNumber: Int?
     }
 
-    static func date(_ s: Any?) -> Date? {
-        guard let s = s as? String else { return nil }
-        return try? Date(s, strategy: .iso8601)
+    static func date(_ s: String?) -> Date? { s.flatMap { try? Date($0, strategy: .iso8601) } }
+
+    // What is read from each reply. Everything is optional: a field GitHub leaves out or sends as null is not an error.
+    private struct RunnersReply: Decodable {
+        struct Runner: Decodable {
+            struct Label: Decodable { var name: String? }
+            var name: String?, status: String?, busy: Bool?, labels: [Label]?
+        }
+        var totalCount: Int?, runners: [Runner]?
+    }
+    private struct RunsReply: Decodable {
+        struct Item: Decodable {
+            struct PullRequest: Decodable { var number: Int? }
+            var id: Int?, name: String?, runNumber: Int?, headBranch: String?, status: String?, conclusion: String?
+            var updatedAt: String?, event: String?, pullRequests: [PullRequest]?
+        }
+        var workflowRuns: [Item]?
+    }
+    private struct JobsReply: Decodable {
+        struct Job: Decodable {
+            struct Step: Decodable { var number: Int?, status: String?, conclusion: String?, name: String? }
+            var id: Int?, name: String?, status: String?, conclusion: String?, labels: [String]?, runnerName: String?
+            var createdAt: String?, startedAt: String?, completedAt: String?, htmlUrl: String?, steps: [Step]?
+        }
+        var jobs: [Job]?
+    }
+    private struct ReleaseReply: Decodable {
+        var tagName: String?, name: String?, htmlUrl: String?, publishedAt: String?, draft: Bool?, prerelease: Bool?
     }
 
-    static func parseRunners(_ json: Any) -> [GHRunner] {
-        let list = (json as? [String: Any])?["runners"] as? [[String: Any]] ?? []
-        return list.map {
-            GHRunner(name: $0["name"] as? String ?? "", online: ($0["status"] as? String) == "online",
-                     busy: $0["busy"] as? Bool ?? false,
-                     labels: ($0["labels"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
+    private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        return try d.decode(type, from: data)
+    }
+
+    static func parseRunners(_ data: Data) throws -> [GHRunner] { runners(in: try decode(RunnersReply.self, data)) }
+
+    private static func runners(in reply: RunnersReply) -> [GHRunner] {
+        (reply.runners ?? []).map {
+            GHRunner(name: $0.name ?? "", online: $0.status == "online", busy: $0.busy ?? false, labels: ($0.labels ?? []).compactMap(\.name))
         }
     }
 
-    static func parseRuns(_ json: Any) -> [Run] {
-        let list = (json as? [String: Any])?["workflow_runs"] as? [[String: Any]] ?? []
-        return list.compactMap { r in
-            guard let id = r["id"] as? Int else { return nil }
-            return Run(id: id, name: r["name"] as? String ?? "", number: r["run_number"] as? Int ?? 0,
-                       branch: r["head_branch"] as? String ?? "", status: r["status"] as? String ?? "",
-                       conclusion: r["conclusion"] as? String, updatedAt: date(r["updated_at"]) ?? .distantPast,
+    static func parseRuns(_ data: Data) throws -> [Run] {
+        (try decode(RunsReply.self, data).workflowRuns ?? []).compactMap { r in
+            guard let id = r.id else { return nil }
+            return Run(id: id, name: r.name ?? "", number: r.runNumber ?? 0, branch: r.headBranch ?? "", status: r.status ?? "",
+                       conclusion: r.conclusion, updatedAt: date(r.updatedAt) ?? .distantPast,
                        // Only a pull request's own run: GitHub also lists pull requests against runs for other events.
-                       prNumber: (r["event"] as? String)?.hasPrefix("pull_request") == true
-                           ? (r["pull_requests"] as? [[String: Any]])?.first?["number"] as? Int : nil)
+                       prNumber: r.event?.hasPrefix("pull_request") == true ? r.pullRequests?.first?.number : nil)
         }
     }
 
-    static func parseJobs(_ json: Any, repo: String, run: Run) -> [GHJob] {
-        let list = (json as? [String: Any])?["jobs"] as? [[String: Any]] ?? []
-        return list.compactMap { j in
-            guard let id = j["id"] as? Int, let created = date(j["created_at"]) else { return nil }
-            let steps = (j["steps"] as? [[String: Any]] ?? []).map {
-                GHJob.Step(number: $0["number"] as? Int ?? 0, status: $0["status"] as? String ?? "", conclusion: $0["conclusion"] as? String,
-                            name: $0["name"] as? String ?? "")
+    static func parseJobs(_ data: Data, repo: String, run: Run) throws -> [GHJob] {
+        (try decode(JobsReply.self, data).jobs ?? []).compactMap { j in
+            guard let id = j.id, let created = date(j.createdAt) else { return nil }
+            let steps = (j.steps ?? []).map {
+                GHJob.Step(number: $0.number ?? 0, status: $0.status ?? "", conclusion: $0.conclusion, name: $0.name ?? "")
             }
             return GHJob(id: id, runId: run.id, repo: repo, workflow: run.name, runNumber: run.number,
-                         branch: run.branch, status: j["status"] as? String ?? "", conclusion: j["conclusion"] as? String,
-                         labels: j["labels"] as? [String] ?? [], runnerName: j["runner_name"] as? String,
-                         createdAt: created, startedAt: date(j["started_at"]), completedAt: date(j["completed_at"]), steps: steps,
-                         name: j["name"] as? String ?? "", htmlURL: j["html_url"] as? String ?? "", prNumber: run.prNumber)
+                         branch: run.branch, status: j.status ?? "", conclusion: j.conclusion,
+                         labels: j.labels ?? [], runnerName: j.runnerName,
+                         createdAt: created, startedAt: date(j.startedAt), completedAt: date(j.completedAt), steps: steps,
+                         name: j.name ?? "", htmlURL: j.htmlUrl ?? "", prNumber: run.prNumber)
         }
     }
 }
