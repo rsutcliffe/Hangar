@@ -47,6 +47,7 @@ struct ReadingView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Hangar")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { if demo == nil, CloudSnapshot.containerID != nil { AlertsButton() } }
         }
     }
 

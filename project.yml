@@ -54,6 +54,10 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Hangar
         TARGETED_DEVICE_FAMILY: "1,2"
+        # The phone also needs the push entitlement. Named by iCloud environment, so a build without iCloud has none.
+        HANGAR_MOBILE_ENTITLEMENTS_Development: $(SRCROOT)/HangarMobile.entitlements
+        HANGAR_MOBILE_ENTITLEMENTS_Production: $(SRCROOT)/HangarMobile.entitlements
+        CODE_SIGN_ENTITLEMENTS: $(HANGAR_MOBILE_ENTITLEMENTS_$(HANGAR_ICLOUD_ENVIRONMENT))
   HangarTests:
     type: bundle.unit-test
     platform: macOS

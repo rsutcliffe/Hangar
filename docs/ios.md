@@ -21,7 +21,9 @@ let you delete.
 A new container can take a few minutes before CloudKit serves it ("Bad Container" until then).
 
 Builds you run from Xcode use CloudKit's Development environment. A release uses Production: first deploy the record type
-`Snapshot` to Production in CloudKit Console.
+`Snapshot`, and `Alert` (fields `at`, Date/Time, and `kind`, String), to Production in CloudKit Console.
+
+The bell on the phone switches alerts on: a notification when a job fails or a runner stalls, while the Mac is sharing.
 
 `scripts/release.sh` sees the iCloud lines and archives and exports the app, so Xcode makes the Developer ID provisioning
 profile. An app signed with such a profile stops launching if the profile expires.
