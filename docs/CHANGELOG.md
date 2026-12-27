@@ -2,6 +2,10 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## Unreleased
+
+- Mac: Test connection no longer shows a Mac with no permanent runners as a fault, and checks the token against remembered and listed repositories.
+
 ## 0.3.5
 
 - A job counts as succeeded, and teaches its usual duration, only when GitHub says so. Cancelled, crashed and restarted jobs no longer do.

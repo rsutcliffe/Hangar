@@ -170,7 +170,7 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
 
         // Repos seen before still count when their runner VM is stopped (see RepoMemory).
         let found = Set(machines.flatMap { $0.snap.runners }.map { RepoRef(owner: $0.owner, repo: $0.repo) })
-        let repos = RepoMemory.merge(found: found, remembered: (UserDefaults.standard.stringArray(forKey: RepoMemory.key) ?? []) + RepoMemory.lines(UserDefaults.standard.string(forKey: Config.Key.repos) ?? ""))
+        let repos = RepoMemory.merge(found: found, remembered: RepoMemory.saved(in: .standard))
         UserDefaults.standard.set(RepoMemory.encode(repos), forKey: RepoMemory.key)
         machines = machines.map { m in
             var m = m
@@ -276,11 +276,12 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
             report.lines.append(ConnectionReport.host(label, error: count == 0 ? failure : nil, runners: count))
         }
         guard let token = Keychain.token() else { report.lines.append(ConnectionReport.noToken); return report }
-        for r in RepoMemory.merge(found: repos, remembered: []).sorted(by: { $0.repo < $1.repo }) {
+        // Remembered and listed repos are checked too: without permanent runners, none may be found on a Mac.
+        for r in RepoMemory.merge(found: repos, remembered: RepoMemory.saved(in: .standard)).sorted(by: { $0.repo < $1.repo }) {
             do { _ = try await github.runners(owner: r.owner, repo: r.repo, token: token); report.lines.append(ConnectionReport.repo(r.repo, error: nil)) }
             catch { report.lines.append(ConnectionReport.repo(r.repo, error: error)) }
         }
-        if repos.isEmpty { report.lines.append(.init(ok: false, text: "No repos discovered, so the token could not be checked.")) }
+        if repos.isEmpty { report.lines.append(.init(ok: false, text: "No repos known yet, so the token could not be checked. List one under Hosts.")) }
         return report
     }
 

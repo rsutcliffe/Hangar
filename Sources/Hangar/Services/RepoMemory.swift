@@ -24,6 +24,11 @@ enum RepoMemory {
         defaults.set(kept, forKey: key)
     }
 
+    /// Repos seen before, then those listed in Settings.
+    static func saved(in defaults: UserDefaults) -> [String] {
+        (defaults.stringArray(forKey: key) ?? []) + lines(defaults.string(forKey: Config.Key.repos) ?? "")
+    }
+
     static func encode(_ repos: Set<LiveBackend.RepoRef>) -> [String] {
         repos.map { "\($0.owner)/\($0.repo)" }.sorted()
     }

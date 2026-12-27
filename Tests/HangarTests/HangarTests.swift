@@ -770,7 +770,8 @@ final class ConnectionReportTests: XCTestCase {
     func testHostLines() {
         XCTAssertTrue(ConnectionReport.host("mac-mini", error: nil, runners: 3).ok)
         XCTAssertEqual(ConnectionReport.host("mac-mini", error: nil, runners: 1).text, "mac-mini: reachable, 1 runner found.")
-        XCTAssertFalse(ConnectionReport.host("mac-mini", error: nil, runners: 0).ok)
+        XCTAssertTrue(ConnectionReport.host("mac-mini", error: nil, runners: 0).ok)
+        XCTAssertEqual(ConnectionReport.host("mac-mini", error: nil, runners: 0).text, "mac-mini: reachable, no permanent runners.")
         let down = ConnectionReport.host("mac-mini", error: "timed out", runners: 0)
         XCTAssertFalse(down.ok); XCTAssertTrue(down.text.contains("SSH key login"))
     }
@@ -3367,6 +3368,13 @@ final class ReviewRoundTwoTests: XCTestCase {
         task.cancel()
         _ = await task.result
         XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+    }
+
+    func testSavedReposAreTheRememberedAndTheListedOnes() {
+        let d = UserDefaults(suiteName: "hangar-saved-\(UUID().uuidString)")!
+        d.set(["o/a"], forKey: RepoMemory.key)
+        d.set("o/b\n", forKey: Config.Key.repos)
+        XCTAssertEqual(RepoMemory.saved(in: d), ["o/a", "o/b"])
     }
 
     func testForgettingARepoIgnoresCapitals() {
