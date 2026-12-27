@@ -2,7 +2,7 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
-## Unreleased
+## 0.3.5
 
 - A job counts as succeeded, and teaches its usual duration, only when GitHub says so. Cancelled, crashed and restarted jobs no longer do.
 - Mac: restart works when the runner's service has already stopped; resume and a failed pause show the runner's real state.
