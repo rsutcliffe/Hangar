@@ -19,6 +19,7 @@ struct SettingsView: View {
     @AppStorage(Config.Key.quietEnd) private var quietEnd = 7
     @State private var report: ConnectionReport?
     @State private var testing = false
+    @State private var remembered: [String] = []
 
     var body: some View {
         Form {
@@ -37,6 +38,20 @@ struct SettingsView: View {
                 TextField("One per line: local, or an SSH target", text: $hosts, axis: .vertical).lineLimit(2...5)
                 TextField("Repositories to always watch, owner/name per line", text: $repos, axis: .vertical).lineLimit(2...5)
                 Text("SSH uses your existing key; Hangar never asks for a password.").font(.caption).foregroundStyle(.secondary)
+            }
+            if !remembered.isEmpty {
+                Section("Remembered repositories") {
+                    ForEach(remembered, id: \.self) { repo in
+                        HStack {
+                            Text(verbatim: repo)
+                            Spacer()
+                            Button("Remove") { RepoMemory.forget(repo, in: .standard); loadRemembered() }.controlSize(.small)
+                                .accessibilityLabel("Remove \(repo)")
+                        }
+                    }
+                    Text("Repositories Hangar has seen runners for. One that still has a runner on a Mac, or is listed above, comes back.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Colima") {
                 TextField("Profiles (comma separated)", text: $profiles)
@@ -97,9 +112,11 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 480, height: min(900, (NSScreen.main?.visibleFrame.height ?? 900) - 80))   // the form scrolls on a short screen
-        .onAppear { loginItem.refresh(); Task { badgeAllowed = await NotificationService.badgeAllowed() } }
+        .onAppear { loadRemembered(); loginItem.refresh(); Task { badgeAllowed = await NotificationService.badgeAllowed() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in loginItem.refresh(); Task { badgeAllowed = await NotificationService.badgeAllowed() } }
     }
+
+    private func loadRemembered() { remembered = UserDefaults.standard.stringArray(forKey: RepoMemory.key) ?? [] }
 
     private func saveToken() {
         guard !token.isEmpty else { return }

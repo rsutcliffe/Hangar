@@ -308,3 +308,24 @@ struct NotifyGate: Codable, Equatable, Sendable {
         if let data = try? JSONEncoder().encode(self) { d.set(data, forKey: Self.defaultsKey) }
     }
 }
+
+/// Jobs that have left a runner and whose result GitHub has not given yet. A job can vanish because it succeeded, was
+/// cancelled, crashed or was restarted, so nothing is learned until GitHub says "success".
+struct PendingSuccesses: Equatable {
+    struct Item: Equatable { var runId: Int; var jobKey: String; var runner: String; var seconds: Double; var since: Date }
+    private(set) var items: [Int: Item] = [:]          // by job id
+
+    mutating func add(_ job: ActiveJob, runner: String, now: Date) {
+        items[job.id] = Item(runId: job.runId, jobKey: job.historyKey, runner: runner, seconds: now.timeIntervalSince(job.startedAt), since: now)
+    }
+
+    /// The jobs now known to have succeeded. Known failures, and jobs unanswered for a day, are dropped.
+    mutating func resolve(jobs: [Int: Bool], runs: [Int: Bool], now: Date) -> [Item] {
+        var out: [Item] = []
+        for (id, item) in items {
+            if let ok = jobs[id] ?? runs[item.runId] { if ok { out.append(item) }; items[id] = nil }
+            else if now.timeIntervalSince(item.since) > 24 * 3600 { items[id] = nil }
+        }
+        return out
+    }
+}

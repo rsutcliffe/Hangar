@@ -2,6 +2,16 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## Unreleased
+
+- A job counts as succeeded, and teaches its usual duration, only when GitHub says so. Cancelled, crashed and restarted jobs no longer do.
+- Mac: restart works when the runner's service has already stopped; resume and a failed pause show the runner's real state.
+- Mac: a command that never reads its input or leaves a process behind is ended on time.
+- Mac: GitHub replies are no longer cached on disk.
+- Mac: Settings lists remembered repositories, each with Remove.
+- Jobs no runner can take are listed first under Up next.
+- iPhone and iPad: VoiceOver says "Problem" for problems.
+
 ## 0.3.4
 
 - Mac: each refresh now asks GitHub, so a new or finished job shows within one refresh instead of up to a minute later.

@@ -35,15 +35,16 @@ struct MonitorWindow: View {
                                          resume: { host in Task { await store.choosePause(host, entry: nil) } })
                     }
                     if !store.onDemand.isEmpty { OnDemandCard(runners: store.onDemand, now: ctx.date, usual: store.usualSeconds) }
+                    let throughput = store.orchestrator?.throughputSummary(failedSteps: store.failedSteps, now: ctx.date)
                     UpNextCard(queue: store.queue, now: ctx.date,
                                priority: priorityOn ? store.orchestrator?.priority?.repo : nil,
                                choices: PriorityRule.choices(state: store.orchestrator, now: ctx.date),
                                running: store.runners.filter { $0.job != nil && ($0.state == .running || $0.state == .stalled) }.count + store.onDemand.filter(\.busy).count,
-                               doneLastHour: store.orchestrator?.throughputSummary(failedSteps: store.failedSteps, now: ctx.date)?.doneLastHour) { repo in
+                               doneLastHour: throughput?.doneLastHour) { repo in
                         Task { await store.choosePriority(repo) }
                     }
                     // Tall, so it sits below the work in progress.
-                    if let t = store.orchestrator?.throughputSummary(failedSteps: store.failedSteps, now: ctx.date) { ThroughputCard(summary: t, limit: store.runnerLimit(now: ctx.date)) }
+                    if let t = throughput { ThroughputCard(summary: t, limit: store.runnerLimit(now: ctx.date)) }
                     if !store.runners.isEmpty {
                         CollapsibleSection(.runners, title: "Runners",
                                            summary: .runners(total: store.runners.count,

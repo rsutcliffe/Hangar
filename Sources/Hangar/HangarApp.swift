@@ -11,6 +11,7 @@ struct HangarApp: App {
         if args.contains("--dark") { NSApplication.shared.appearance = NSAppearance(named: .darkAqua) }
         let scenario: DemoBackend.Scenario = args.contains("--scenario-failed") ? .failed : args.contains("--scenario-unreachable") ? .unreachable : args.contains("--scenario-locked") ? .locked : args.contains("--scenario-offline") ? .offline : args.contains("--scenario-permission") ? .permission : args.contains("--scenario-pressure") ? .pressure : .stalled
         let backend: MonitorBackend = demo ? DemoBackend(scenario: scenario) : LiveBackend()
+        URLCache.shared.removeAllCachedResponses()       // releases before 0.3.5 left private repo replies on disk here
         let s = MonitorStore(backend: backend)
         var action: ((MonitorStore) -> Void)?
         if demo, args.contains("--scenario-restarting") { action = { $0.restart("arm-02") } }

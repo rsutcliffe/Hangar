@@ -18,6 +18,12 @@ enum RepoMemory {
         text.split(whereSeparator: { $0 == "\n" || $0 == "," }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    /// Drops a repo from the remembered list. One with a runner folder on a Mac is found again on the next poll.
+    static func forget(_ repo: String, in defaults: UserDefaults) {
+        let kept = (defaults.stringArray(forKey: key) ?? []).filter { $0.caseInsensitiveCompare(repo) != .orderedSame }
+        defaults.set(kept, forKey: key)
+    }
+
     static func encode(_ repos: Set<LiveBackend.RepoRef>) -> [String] {
         repos.map { "\($0.owner)/\($0.repo)" }.sorted()
     }

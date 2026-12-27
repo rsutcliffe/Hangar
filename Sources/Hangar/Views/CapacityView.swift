@@ -5,19 +5,19 @@ struct CapacityView: View {
     var store: MonitorStore
 
     var body: some View {
-        ScrollView(.vertical) { content }
+        ScrollView(.vertical) { TimelineView(.periodic(from: .now, by: 30)) { content(now: $0.date) } }
             .frame(width: 560)
             .frame(minHeight: 420, idealHeight: 720, maxHeight: 820)
             .foregroundStyle(Theme.text)
     }
 
-    private var content: some View {
-        let hours = store.utilisation.recent(count: 24, now: Date())
+    private func content(now: Date) -> some View {
+        let hours = store.utilisation.recent(count: 24, now: now)
         let rows = Self.split(store.utilisation.runnerIDs.filter { Self.lastSeen($0, hours: hours) != nil }, hours: hours)
         let macs = Self.recentMacs(store.utilisation.onDemandMacs, hours: hours)
         return VStack(alignment: .leading, spacing: 14) {
             Text("Capacity and insights").font(.system(size: 13, weight: .semibold))
-            insightSections
+            insightSections(now: now)
             if hours.allSatisfy({ $0.bucket == nil }) {
                 Text("No runner hours recorded yet. Hangar records one reading per poll and keeps 24 hours.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
@@ -55,8 +55,8 @@ struct CapacityView: View {
     }
 
     /// The slower questions, from the orchestrator's figures and Hangar's failure list. Each is left out when it has no data.
-    @ViewBuilder private var insightSections: some View {
-        let insights = store.insights(now: Date())
+    @ViewBuilder private func insightSections(now: Date) -> some View {
+        let insights = store.insights(now: now)
         if !insights.reasons.isEmpty {
             sectionTitle("Why jobs waited today", note: "What each Mac said when it turned a job away.")
             WaitReasons(insights: insights)

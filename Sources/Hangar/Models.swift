@@ -38,6 +38,7 @@ struct ActiveJob: Equatable, Sendable {
     var failedStepName: String? = nil
     var url: URL? = nil
     var jobName = ""
+    var runId = 0
 
     var historyKey: String { JobHistory.key(repo: repo, workflow: workflow, job: jobName) }
 

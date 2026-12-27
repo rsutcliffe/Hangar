@@ -36,7 +36,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         c.title = title; c.body = body; c.sound = .default
         if critical { c.interruptionLevel = .timeSensitive }
         c.threadIdentifier = "notices"
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "notice-\(abs(key.hashValue))-\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "notice-\(key.hashValue.magnitude)-\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
     }
 
     /// Applies the persisted cooldown and the global burst cap. Anything over the cap is folded into one summary alert.

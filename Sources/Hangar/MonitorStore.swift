@@ -63,6 +63,7 @@ final class MonitorStore {
     private let backend: MonitorBackend
     private let notifier = NotificationService()
     private var intents: [String: RunnerIntent] = [:]
+    private var awaitingResult = PendingSuccesses()
     private var failureSeen: [Int: Date] = [:]          // job id -> first seen failed
     private var dismissedFailures: Set<Int> = []
     private var quietFailures: Set<Int> = []              // job ids that failed again: shown on the card, no notification
@@ -229,8 +230,9 @@ final class MonitorStore {
             try? await Task.sleep(for: .seconds(priorityReadInterval))
             if Task.isCancelled { return }
             guard let state = await backend.readOrchestrator(config: config), priorityAsked == ask else { continue }
-            orchestrator = state
+            orchestrator = Self.newer(held: orchestrator, polled: state)
             forgetPriorityOnceShown(now: Date())
+            await shareWithPhone(config: config)
         }
     }
 
@@ -283,8 +285,9 @@ final class MonitorStore {
             try? await Task.sleep(for: .seconds(priorityReadInterval))
             if Task.isCancelled { return }
             guard let state = await backend.readOrchestrator(config: config), pauseAsks[host] == ask else { continue }
-            orchestrator = state
+            orchestrator = Self.newer(held: orchestrator, polled: state)
             forgetPausesOnceShown(now: Date())
+            await shareWithPhone(config: config)
         }
     }
 
@@ -306,11 +309,11 @@ final class MonitorStore {
             return o
         }
         queue = snap.queue.sorted { $0.queuedAt < $1.queuedAt }
-        // An on-demand job that has gone without failing teaches its usual duration, as a runner card's job does.
+        // An on-demand job that has gone waits for GitHub's result, as a runner card's job does.
         let stillThere = Set(snap.onDemand.compactMap { $0.job?.id }), failed = Set(snap.onDemandFailures.map(\.job.id))
         for was in onDemand {
             guard let job = was.job, !stillThere.contains(job.id), !failed.contains(job.id) else { continue }
-            jobHistory.recordSuccess(jobKey: job.historyKey, runner: was.set, seconds: now.timeIntervalSince(job.startedAt))
+            awaitingResult.add(job, runner: was.set, now: now)
         }
         onDemand = snap.onDemand
         hostLabels = snap.hostLabels
@@ -366,10 +369,10 @@ final class MonitorStore {
             let shown = [.running, .stalled, .failed].contains(state) ? obs.job : nil
             // A short job is never seen running, so GitHub's job list also ends a streak when the newest run succeeded.
             for key in o.succeededKeys { jobHistory.clearStreak(jobKey: key, runner: o.id) }
-            // A job that ended without failing teaches the usual duration and clears the failure streak.
+            // A job that has left the card teaches its duration only once GitHub says it succeeded (below).
             if let was = runners.first(where: { $0.id == o.id }), let prev = was.job, prev.id != shown?.id,
                prev.failedStep == nil, was.state == .running || was.state == .stalled {
-                jobHistory.recordSuccess(jobKey: prev.historyKey, runner: o.id, seconds: now.timeIntervalSince(prev.startedAt))
+                awaitingResult.add(prev, runner: o.id, now: now)
             }
             let longRun = (state == .running || state == .stalled) ? shown.flatMap { jobHistory.longRunFactor(jobKey: $0.historyKey, elapsed: now.timeIntervalSince($0.startedAt)) } : nil
             let streak = StreakRule.shown(jobHistory.streak(runner: o.id), lastFailure: failures.lastFailure(runner: o.id), now: now)
@@ -390,6 +393,10 @@ final class MonitorStore {
                               restartFailed: failedRestarts.contains(o.id), diskFreeKB: showDisk ? o.diskFreeKB : nil, diskUsedPct: showDisk ? o.diskUsedPct : nil, diskIsVM: !o.native, held: intent.held, hostMemory: showMemory ? o.hostMemory : nil,
                               version: o.version, latestVersion: snap.latestRunner, latestPublished: snap.latestRunnerPublished, usualSeconds: shown.flatMap { jobHistory.median(jobKey: $0.historyKey) }, longRunFactor: longRun, failStreak: streak))
         }
+        for done in awaitingResult.resolve(jobs: snap.jobOutcomes, runs: snap.runOutcomes, now: now) {
+            jobHistory.recordSuccess(jobKey: done.jobKey, runner: done.runner, seconds: done.seconds)
+        }
+        prune(snap, carried: out, now: now)
         if recordHistory {
             let longest = queue.map { now.timeIntervalSince($0.queuedAt) }.max() ?? 0
             utilisation.record(at: now, runners: out.filter { $0.state != .unreachable }.map { ($0.id, $0.job != nil && ($0.state == .running || $0.state == .stalled)) },
@@ -431,7 +438,7 @@ final class MonitorStore {
     /// Keeps a Mac under memory pressure to the job it is already running. See ThrottleRule.
     private func throttle(_ snap: BackendSnapshot, config: Config, now: Date) {
         func resume(_ id: String) {
-            Task { await run { try await backend.setRunnerService(id, running: true, config: config) }; await refresh() }
+            Task { await perform { try await backend.setRunnerService(id, running: true, config: config) } }
         }
         // A previous run of Hangar may have held runners and then quit: it cannot have resumed them, so do that first.
         for o in snap.runners where staleHeld.remove(o.id) != nil { resume(o.id) }
@@ -489,10 +496,7 @@ final class MonitorStore {
         intents[id] = i
         setState(id, .restarting)
         let config = Config.load()
-        Task {
-            await run { try await backend.restart(id, config: config) }
-            await refresh()
-        }
+        Task { await perform { try await backend.restart(id, config: config) } }
     }
 
     func toggleDrain(_ id: String) {
@@ -500,15 +504,18 @@ final class MonitorStore {
         var i = intents[id] ?? RunnerIntent()
         let config = Config.load()
         if i.draining || i.paused {
-            i.draining = false; i.paused = false
+            let stopped = i.paused       // a runner still draining was never stopped
+            i.draining = false; i.paused = false; i.held = false
+            if stopped { i.restartingSince = Date() }
             intents[id] = i
-            Task { await run { try await backend.setRunnerService(id, running: true, config: config) }; await refresh() }
+            setState(id, stopped ? .restarting : r.state, draining: false)
+            Task { await perform { try await backend.setRunnerService(id, running: true, config: config) } }
         } else {
             i.draining = true
             if r.state == .idle { i.paused = true; stopService(id, config: config) }
             intents[id] = i
             setState(id, i.paused ? .paused : r.state, draining: true)
-            if !i.paused { Task { await refresh() } }       // a stopped service refreshes when it has stopped
+            if !i.paused { Task { await refresh() } }       // a stop refreshes when it has finished
         }
     }
 
@@ -557,16 +564,38 @@ final class MonitorStore {
     }
 
     private func stopService(_ id: String, config: Config) {
-        Task { await run { try await backend.setRunnerService(id, running: false, config: config) } }
+        Task {
+            await perform {
+                do { try await backend.setRunnerService(id, running: false, config: config) }
+                catch {
+                    // The service may still be taking jobs, so the card must not go on saying Paused.
+                    intents[id]?.paused = false; intents[id]?.draining = false; intents[id]?.held = false
+                    throw error
+                }
+            }
+        }
     }
 
-    /// Runs a side effect and shows the failure in the window instead of swallowing it.
-    private func run(_ op: () async throws -> Void) async {
-        do { try await op() } catch {
-            if case ShellError.failed(_, let msg) = error {
-                errorMessage = msg.split(separator: "\n").last.map(String.init) ?? "Command failed"
-            } else { errorMessage = (error as? LocalizedError)?.errorDescription ?? "Command failed" }
-        }
+    /// Runs a side effect, then polls. A failure is shown after the poll, which would otherwise clear it.
+    private func perform(_ op: () async throws -> Void) async {
+        var failure: String?
+        do { try await op() } catch { failure = Self.writeErrorText(error) }
+        await refresh()
+        if let failure { errorMessage = failure }
+    }
+
+    /// Forgets what is no longer needed about runners and jobs that have gone, so these do not grow while Hangar stays open.
+    private func prune(_ snap: BackendSnapshot, carried: [Runner], now: Date) {
+        let ids = Set(snap.runners.map(\.id)).union(carried.map(\.id))
+        history = history.filter { ids.contains($0.key) }
+        runnerCPUHistory = runnerCPUHistory.filter { ids.contains($0.key) }
+        lastEnded = lastEnded.filter { ids.contains($0.key) }
+        lastSeen = lastSeen.filter { ids.contains($0.key) }
+        lastActive = lastActive.filter { now.timeIntervalSince($0.value) <= StaleRule.window }     // older reads the same as none
+        let jobs = Set(snap.runners.compactMap { $0.job?.id })
+        failureSeen = failureSeen.filter { jobs.contains($0.key) || now.timeIntervalSince($0.value) < 24 * 3600 }
+        dismissedFailures.formIntersection(jobs.union(failureSeen.keys))
+        quietFailures.formIntersection(jobs.union(failureSeen.keys))
     }
 
     private func setState(_ id: String, _ s: RunnerState, draining: Bool? = nil) {
