@@ -4,6 +4,7 @@ Each release's notes are the section for its version below; `scripts/release.sh 
 
 ## Unreleased
 
+- Mac: each poll is quicker: Macs, VMs and job lists are read at the same time.
 - Mac: an alert is removed from Notification Centre once the runner recovers.
 - Mac: the window can be widened to show more runner cards, and says when old offline runners are hidden.
 - The reading sent to iPhone and iPad is compressed. Update every device to the same release.

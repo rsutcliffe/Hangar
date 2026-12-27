@@ -3408,3 +3408,40 @@ final class LeftoverTests: XCTestCase {
     }
 }
 
+final class PollingSpeedTests: XCTestCase {
+    override func setUp() { StubURLProtocol.replies = [:]; StubURLProtocol.seen = [] }
+    private let path = "/repos/example-org/widgets/actions/runners?per_page=100"
+    private func runner(_ name: String, total: Int) -> String {
+        #"{"total_count":\#(total),"runners":[{"name":"\#(name)","status":"online","busy":false,"labels":[]}]}"#
+    }
+
+    func testAnUnchangedReplyIsAskedForByETagAndReused() async throws {
+        StubURLProtocol.replies[path] = .init(headers: ["ETag": "W/\"a\""], body: runner("r1", total: 1))
+        let gh = GitHubService(session: StubURLProtocol.session())
+        _ = try await gh.runners(owner: "example-org", repo: "widgets", token: "t")
+        StubURLProtocol.replies[path] = .init(status: 304, body: "")
+        let again = try await gh.runners(owner: "example-org", repo: "widgets", token: "t")
+        XCTAssertEqual(again.map(\.name), ["r1"])
+        XCTAssertEqual(StubURLProtocol.seen.last?.value(forHTTPHeaderField: "If-None-Match"), "W/\"a\"")
+    }
+
+    func testRunnersPastTheFirstPageAreRead() async throws {
+        StubURLProtocol.replies[path] = .init(body: runner("r1", total: 2))
+        StubURLProtocol.replies[path + "&page=2"] = .init(body: runner("r2", total: 2))
+        let found = try await GitHubService(session: StubURLProtocol.session()).runners(owner: "example-org", repo: "widgets", token: "t")
+        XCTAssertEqual(found.map(\.name), ["r1", "r2"])
+    }
+
+    func testTheTwoOrchestratorFilesAreToldApart() {
+        let both = HostService.splitFiles("{\"a\":1}\n\u{1E}{\"b\":2}\n")
+        XCTAssertEqual(both.state, "{\"a\":1}\n"); XCTAssertEqual(both.config, "{\"b\":2}\n")
+        XCTAssertNil(HostService.splitFiles("{}\u{1E}").config)
+        XCTAssertNil(HostService.splitFiles(nil).state)
+    }
+
+    func testWorkDoneTogetherKeepsItsOrder() async {
+        let out = await LiveBackend.together([30, 1, 10]) { ms -> Int in try? await Task.sleep(for: .milliseconds(ms)); return ms }
+        XCTAssertEqual(out, [30, 1, 10])
+    }
+}
+
