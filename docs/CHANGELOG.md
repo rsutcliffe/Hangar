@@ -4,6 +4,9 @@ Each release's notes are the section for its version below; `scripts/release.sh 
 
 ## Unreleased
 
+- Mac: an alert is removed from Notification Centre once the runner recovers.
+- Mac: the window can be widened to show more runner cards, and says when old offline runners are hidden.
+- The reading sent to iPhone and iPad is compressed. Update every device to the same release.
 - Mac: Test connection no longer shows a Mac with no permanent runners as a fault, and checks the token against remembered and listed repositories.
 
 ## 0.3.5

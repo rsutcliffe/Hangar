@@ -72,6 +72,8 @@ final class MonitorStore {
     private var lastEnded: [String: Date] = [:]
     private var lastSeen: [String: Date] = [:]
     private(set) var outageTracker = OutageTracker()
+    /// Runners left off the window: offline with nothing heard from them for a day.
+    private(set) var hiddenStale = 0
     private var failedRestarts: Set<String> = []
     private(set) var jobHistory = JobHistory.load()
     private(set) var failures = FailureLog.load()
@@ -146,11 +148,12 @@ final class MonitorStore {
                 let config = Config.load()
                 await poll(config: config)
                 await shareWithPhone(config: config)
-            } while refreshAgain
+            } while refreshAgain && !Task.isCancelled
             refreshTask = nil
         }
         refreshTask = task
-        await task.value
+        // Only the caller that started the poll cancels it: others are only waiting.
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     /// Writes the reading for the iPhone and iPad app, failed polls included, so it never shows old good news as current.
@@ -186,6 +189,7 @@ final class MonitorStore {
                 lastSuccess = Date(); consecutiveFailures = 0; backoffUntil = nil
                 return
             } catch {
+                if Task.isCancelled { return }        // stopped on purpose: not a failed poll
                 // One quick retry for a brief network failure; anything else waits for the next poll.
                 if attempt == 0, RateLimit.isTransient(error) { attempt += 1; try? await Task.sleep(for: .seconds(2)); continue }
                 consecutiveFailures += 1
@@ -328,6 +332,7 @@ final class MonitorStore {
             if o.diskFreeKB != nil { diskOwner[Self.diskKey(o)] = diskOwner[Self.diskKey(o)] ?? o.id }
             if o.hostMemory != nil { memoryOwner[o.host] = memoryOwner[o.host] ?? o.id }
         }
+        var hidden = 0, recovered: [String] = []
         for o in snap.runners {
             var obs = o
             let showDisk = o.diskFreeKB == nil || diskOwner[Self.diskKey(o)] == o.id
@@ -383,9 +388,11 @@ final class MonitorStore {
                 if state == .stalled { notifier.notify(.stalled, jobId: j.id, runner: o.id, job: j, silentMinutes: silent) }
                 if state == .failed, !quietFailures.contains(j.id) { notifier.notify(.failed, jobId: j.id, runner: o.id, job: j, silentMinutes: 0) }
             }
+            let stalled = runners.first { $0.id == o.id && $0.state == .stalled }?.job?.id
+            recovered += NotificationIDs.recovered(runner: o.id, state: state, stalledJob: stalled, job: shown?.id)
             if outageTracker.observe(id: o.id, state: state) { notifier.notifyOffline(runner: o.id, host: o.host) }
             if o.listenerRunning || o.busy { lastActive[o.id] = now }
-            if StaleRule.isStale(state: state, lastActive: lastActive[o.id], now: now) { continue }
+            if StaleRule.isStale(state: state, lastActive: lastActive[o.id], now: now) { hidden += 1; continue }
             out.append(Runner(id: o.id, arch: o.arch, cpus: o.cpus, memoryGB: o.memoryGB, state: state,
                               draining: intent.draining, job: shown, cpuHistory: history[o.id] ?? [],
                               memUsedGB: o.memUsedGB, lastJobEndedAt: o.lastJobEndedAt ?? lastEnded[o.id],
@@ -393,6 +400,8 @@ final class MonitorStore {
                               restartFailed: failedRestarts.contains(o.id), diskFreeKB: showDisk ? o.diskFreeKB : nil, diskUsedPct: showDisk ? o.diskUsedPct : nil, diskIsVM: !o.native, held: intent.held, hostMemory: showMemory ? o.hostMemory : nil,
                               version: o.version, latestVersion: snap.latestRunner, latestPublished: snap.latestRunnerPublished, usualSeconds: shown.flatMap { jobHistory.median(jobKey: $0.historyKey) }, longRunFactor: longRun, failStreak: streak))
         }
+        hiddenStale = hidden
+        notifier.remove(recovered)
         for done in awaitingResult.resolve(jobs: snap.jobOutcomes, runs: snap.runOutcomes, now: now) {
             jobHistory.recordSuccess(jobKey: done.jobKey, runner: done.runner, seconds: done.seconds)
         }
