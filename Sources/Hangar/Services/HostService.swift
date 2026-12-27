@@ -261,19 +261,26 @@ actor HostService {
         return out.map(SnapshotParser.onDemandNames(fromDockerPs:)) ?? []
     }
 
-    /// The orchestrator's state file; nil on any failure. Most hosts do not run the orchestrator, so a missing file is
-    /// normal and nothing is logged.
-    func orchestratorState(_ host: HostSpec) async -> String? {
-        let cmd = #"cat "$HOME/.config/runner-orchestrator/state.json""#
-        if let t = host.target { return try? await ssh(t, cmd, timeout: 10) }
-        return try? await Shell.run("/bin/sh", ["-c", cmd], timeout: 10)
+    /// The orchestrator's state and config files, read in one command. The state is nil on any failure (most hosts do not
+    /// run the orchestrator, so a missing file is normal and nothing is logged); the config, which holds no token, is nil
+    /// without it. This Mac's files are read directly, with no shell.
+    func orchestratorFiles(_ host: HostSpec) async -> (state: String?, config: String?) {
+        guard let t = host.target else {
+            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/runner-orchestrator")
+            func read(_ name: String) -> String? { try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8) }
+            guard let state = read("state.json") else { return (nil, nil) }
+            return (state, read("config.json"))
+        }
+        return Self.splitFiles(try? await ssh(t, Self.filesScript, timeout: 10))
     }
 
-    /// The orchestrator's config file, for each Mac's runner budget; nil on any failure. It holds no token.
-    func orchestratorConfig(_ host: HostSpec) async -> String? {
-        let cmd = #"cat "$HOME/.config/runner-orchestrator/config.json""#
-        if let t = host.target { return try? await ssh(t, cmd, timeout: 10) }
-        return try? await Shell.run("/bin/sh", ["-c", cmd], timeout: 10)
+    /// The two files with a record separator between them; neither is valid JSON holding that byte unescaped.
+    static let filesScript = #"d="$HOME/.config/runner-orchestrator"; cat "$d/state.json" || exit 1; printf '\036'; cat "$d/config.json" 2>/dev/null || true"#
+
+    static func splitFiles(_ out: String?) -> (state: String?, config: String?) {
+        guard let parts = out?.split(separator: "\u{1E}", maxSplits: 1, omittingEmptySubsequences: false), let state = parts.first else { return (nil, nil) }
+        let config = parts.count > 1 ? String(parts[1]) : ""
+        return (String(state), config.isEmpty ? nil : config)
     }
 
     /// Replaces the orchestrator's priority file with `content`.

@@ -43,8 +43,17 @@ actor GitHubService {
 
     /// From the `GitHub-Authentication-Token-Expiration` header on the latest response; nil if the token has none.
     func tokenExpiry() -> Date? { expiry }
-    /// Ephemeral, so replies about private repos are cached in memory only, never written to disk.
-    init(session: URLSession = URLSession(configuration: .ephemeral)) { self.session = session }
+    /// No URLCache: replies are kept here with their ETags, in memory only, so nothing about private repos reaches disk
+    /// and a large job list is never dropped for being too big to cache.
+    private var cached: [String: (etag: String, data: Data)] = [:]
+
+    init(session: URLSession = GitHubService.uncached()) { self.session = session }
+
+    private static func uncached() -> URLSession {
+        let c = URLSessionConfiguration.ephemeral
+        c.urlCache = nil
+        return URLSession(configuration: c)
+    }
 
     private var finished: [String: [Int: Bool]] = [:]
     /// Whether each completed run in the last `jobs` read succeeded.
@@ -53,9 +62,10 @@ actor GitHubService {
     private func get(_ path: String, token: String) async throws -> Any {
         guard let url = URL(string: "https://api.github.com" + path) else { throw GitHubError.badURL }
         var req = URLRequest(url: url, timeoutInterval: 20)
-        // GitHub marks replies fresh for 60 s, so the default policy would skip it for several polls. This asks every time with
-        // the cached ETag; an authorised 304 does not count against the rate limit.
-        req.cachePolicy = .reloadRevalidatingCacheData
+        // Asks every time with the last ETag; an authorised 304 does not count against the rate limit.
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let known = cached[path]
+        if let known { req.setValue(known.etag, forHTTPHeaderField: "If-None-Match") }
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
@@ -63,7 +73,13 @@ actor GitHubService {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if let h = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "GitHub-Authentication-Token-Expiration") { expiry = TokenExpiry.parse(h) }
         switch code {
-        case 200..<300: return try JSONSerialization.jsonObject(with: data)
+        case 200..<300:
+            if let etag = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag") {
+                if cached.count >= 500 { cached.removeAll() }        // shortcut: drops all; evict by age if runs churn past this
+                cached[path] = (etag, data)
+            }
+            return try JSONSerialization.jsonObject(with: data)
+        case 304 where known != nil: return try JSONSerialization.jsonObject(with: known!.data)
         case 401: throw GitHubError.unauthorized
         case 403, 429:
             let h = resp as? HTTPURLResponse
@@ -125,7 +141,15 @@ actor GitHubService {
     /// Repo-level runners (needs Administration: read on the repo).
     func runners(owner: String, repo: String, token: String) async throws -> [GHRunner] {
         guard Config.isSafeName(owner), Config.isSafeName(repo) else { throw GitHubError.badURL }
-        return Self.parseRunners(try await get("/repos/\(owner)/\(repo)/actions/runners?per_page=100", token: token))
+        let path = "/repos/\(owner)/\(repo)/actions/runners?per_page=100"
+        var out: [GHRunner] = []
+        for page in 1...10 {
+            let json = try await get(page == 1 ? path : path + "&page=\(page)", token: token)
+            let found = Self.parseRunners(json)
+            out += found
+            if found.isEmpty || out.count >= (json as? [String: Any])?["total_count"] as? Int ?? 0 { break }
+        }
+        return out
     }
 
     /// A waiting run's jobs are read once while its `updated_at` stays the same, unless a busy runner has no job. This also
@@ -149,15 +173,18 @@ actor GitHubService {
         }
         finished["\(owner)/\(repo)"] = Dictionary(runs.compactMap { r in
             r.status == "completed" ? r.conclusion.map { (r.id, $0 == "success") } : nil }, uniquingKeysWith: { a, _ in a })
-        let cached = queuedJobs["\(owner)/\(repo)"] ?? [:]
+        let before = queuedJobs["\(owner)/\(repo)"] ?? [:]
         var kept: [Int: (updated: Date, jobs: [GHJob])] = [:]
         var out: [GHJob] = []
         var unchanged: [(run: Run, jobs: [GHJob])] = []
+        var wanted: [Run] = []
         for run in runs where run.status != "completed" || (run.conclusion == "failure" && now.timeIntervalSince(run.updatedAt) < 600) {
-            if run.status == "queued", run.updatedAt != .distantPast, let c = cached[run.id], c.updated == run.updatedAt {
+            if run.status == "queued", run.updatedAt != .distantPast, let c = before[run.id], c.updated == run.updatedAt {
                 unchanged.append((run, c.jobs)); continue
             }
-            let jobs = Self.parseJobs(try await get(base + "/\(run.id)/jobs?per_page=100", token: token), repo: repo, run: run)
+            wanted.append(run)
+        }
+        for (run, jobs) in zip(wanted, try await jobLists(wanted, base: base, repo: repo, token: token)) {
             if Self.canKeep(run, jobs) { kept[run.id] = (run.updatedAt, jobs) }
             out += jobs
         }
@@ -167,13 +194,30 @@ actor GitHubService {
             if busy.subtracting(out.filter { $0.status == "in_progress" }.compactMap(\.runnerName)).isEmpty {
                 kept[hit.run.id] = (hit.run.updatedAt, hit.jobs); out += hit.jobs
             } else {
-                let jobs = Self.parseJobs(try await get(base + "/\(hit.run.id)/jobs?per_page=100", token: token), repo: repo, run: hit.run)
+                let jobs = try await jobList(hit.run, base: base, repo: repo, token: token)
                 if Self.canKeep(hit.run, jobs) { kept[hit.run.id] = (hit.run.updatedAt, jobs) }
                 out += jobs
             }
         }
         queuedJobs["\(owner)/\(repo)"] = kept
         return out
+    }
+
+    /// The jobs of several runs, in the order asked, at most six requests at once.
+    private func jobLists(_ runs: [Run], base: String, repo: String, token: String) async throws -> [[GHJob]] {
+        var out = [[GHJob]](repeating: [], count: runs.count)
+        try await withThrowingTaskGroup(of: (Int, [GHJob]).self) { group in
+            for (i, run) in runs.enumerated() {
+                if i >= 6, let done = try await group.next() { out[done.0] = done.1 }
+                group.addTask { (i, try await self.jobList(run, base: base, repo: repo, token: token)) }
+            }
+            for try await done in group { out[done.0] = done.1 }
+        }
+        return out
+    }
+
+    private func jobList(_ run: Run, base: String, repo: String, token: String) async throws -> [GHJob] {
+        Self.parseJobs(try await get(base + "/\(run.id)/jobs?per_page=100", token: token), repo: repo, run: run)
     }
 
     /// A job can run on, and end, without its run's `updated_at` moving, so a run with a running job is not kept.
@@ -191,7 +235,7 @@ actor GitHubService {
 
     static func date(_ s: Any?) -> Date? {
         guard let s = s as? String else { return nil }
-        return ISO8601DateFormatter().date(from: s)
+        return try? Date(s, strategy: .iso8601)
     }
 
     static func parseRunners(_ json: Any) -> [GHRunner] {

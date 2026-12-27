@@ -102,12 +102,15 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
         var unreachable: [String] = []
         var hostOf: [String: String] = [:]                  // on-demand runner name -> the Mac whose orchestrator VM runs it
         var stateReads: [OrchestratorState.Read] = []
+        var configs: [String: String] = [:]                 // each orchestrator config read, by its Mac's target
         self.lock.withLock { self.permissionHint = false }
-        await withTaskGroup(of: ([Machine], String?, String?, [String: String], OrchestratorState.Read).self) { group in
+        await withTaskGroup(of: ([Machine], String?, String?, [String: String], OrchestratorState.Read, String?).self) { group in
             for h in config.hosts.map(HostSpec.init) {
                 group.addTask {
                     // Read alongside the probe, so it lengthens the poll only when it is slower than the whole probe.
-                    async let stateText = hosts.orchestratorState(h)
+                    async let files = hosts.orchestratorFiles(h)
+                    async let native = Self.native(hosts, h)
+                    async let probed = hosts.hostProbe(h)
                     var out: [Machine] = []
                     var hostname = ""
                     var reached = false
@@ -121,13 +124,14 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
                             out.append(Machine(label: "", info: vms[p], snap: snap, native: false, host: h, profile: p))
                         }
                     }
-                    var nativeOrNil: VMSnapshot?
-                    do { nativeOrNil = try await hosts.nativeSnapshot(h) } catch { if !reached { why = Self.reason(error, fallback: "") } }
+                    let (nativeOrNil, nativeFailure) = await native
+                    if !reached, let nativeFailure { why = nativeFailure }
                     if let snap = nativeOrNil {
                         reached = true; hostname = snap.hostname
                         out.append(Machine(label: "", info: nil, snap: snap, native: true, host: h, profile: nil))
                     }
-                    let probe = reached ? await hosts.hostProbe(h) : (memory: nil, name: nil)
+                    let answered = await probed
+                    let probe = reached ? answered : (memory: nil, name: nil)
                     let label = Self.label(probed: probe.name, hostname: hostname,
                                            cached: h.target.flatMap { t in self.lock.withLock { self.labels[t] } }, target: h.target)
                     let committed = (vmsOrNil ?? [:]).values.filter(\.running).reduce(0) { $0 + $1.memoryGB }
@@ -148,17 +152,20 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
                     // Only a running orchestrator VM can hold on-demand runners; skip the extra call otherwise.
                     // A Mac with a second Docker daemon has `orchestrator2` as well.
                     var here: [String: String] = [:]
-                    for p in SnapshotParser.orchestratorProfiles(in: vmsOrNil ?? [:]) {
-                        for n in await hosts.onDemandNames(h, profile: p) { here[n] = label }
+                    await withTaskGroup(of: [String].self) { names in
+                        for p in SnapshotParser.orchestratorProfiles(in: vmsOrNil ?? [:]) { names.addTask { await hosts.onDemandNames(h, profile: p) } }
+                        for await found in names { for n in found { here[n] = label } }
                     }
-                    return (out, warning, down, here, OrchestratorState.Read(target: h.target ?? "local", host: reported, text: await stateText, reached: reached,
-                                                               locked: !reached && LocalNetwork.refusedKey(why)))
+                    let read = await files
+                    return (out, warning, down, here, OrchestratorState.Read(target: h.target ?? "local", host: reported, text: read.state, reached: reached,
+                                                               locked: !reached && LocalNetwork.refusedKey(why)), read.config)
                 }
             }
-            for await (m, w, down, here, state) in group {
+            for await (m, w, down, here, state, config) in group {
                 machines += m; if let w { warnings.append(w) }; if let down { unreachable.append(down) }
                 hostOf.merge(here) { a, _ in a }
                 stateReads.append(state)
+                if let config { configs[state.target] = config }
             }
         }
         // Kept before the GitHub calls, so a poll they fail does not lose what was read.
@@ -214,7 +221,7 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
         snap.orchestratorSeenOn = orchestrator.host
         snap.orchestratorOtherVersion = orchestrator.otherVersion
         snap.orchestratorLost = orchestrator.lost
-        if let host = supplier() { snap.runnerBudgets = await hosts.orchestratorConfig(host).flatMap(RunnerLimit.budgets) }
+        snap.runnerBudgets = orchestrator.target.flatMap { configs[$0] }.flatMap(RunnerLimit.budgets)
         snap.warnings = (warnings + repoWarnings).sorted()
         snap.unreachable = unreachable.sorted()
         snap.hostLabels = lock.withLock { labels }
@@ -240,7 +247,7 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
 
     func readOrchestrator(config: Config) async -> OrchestratorState? {
         guard let host = supplier() else { return nil }
-        return await hosts.orchestratorState(host).flatMap(OrchestratorState.parse)
+        return await hosts.orchestratorFiles(host).state.flatMap(OrchestratorState.parse)
     }
 
     private func place(_ id: String) throws -> Place {
@@ -262,24 +269,25 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
     func diagnose(config: Config) async -> ConnectionReport {
         var report = ConnectionReport()
         var repos = Set<RepoRef>()
-        for h in config.hosts.map(HostSpec.init) {
-            let label = h.isLocal ? "this Mac" : (h.target ?? "host")
-            var count = 0
+        let hosts = self.hosts, specs = config.hosts.map(HostSpec.init), profiles = config.profiles
+        let checked = await Self.together(specs) { h -> (line: ConnectionReport.Line, repos: [RepoRef]) in
+            var runners: [RunnerFacts] = []
             var failure: String?
             do {
                 let vms = try await hosts.listVMs(h)
-                for (_, s) in await Self.vmSnapshots(hosts, h, vms: vms, profiles: config.profiles) {
-                    count += s.runners.count; s.runners.forEach { repos.insert(RepoRef(owner: $0.owner, repo: $0.repo)) }
-                }
+                runners = await Self.vmSnapshots(hosts, h, vms: vms, profiles: profiles).flatMap(\.snap.runners)
             } catch { failure = Self.reason(error) }
-            if let s = try? await hosts.nativeSnapshot(h) { failure = nil; count += s.runners.count; s.runners.forEach { repos.insert(RepoRef(owner: $0.owner, repo: $0.repo)) } }
-            report.lines.append(ConnectionReport.host(label, error: count == 0 ? failure : nil, runners: count))
+            if let s = try? await hosts.nativeSnapshot(h) { failure = nil; runners += s.runners }
+            let line = ConnectionReport.host(h.isLocal ? "this Mac" : (h.target ?? "host"), error: runners.isEmpty ? failure : nil, runners: runners.count)
+            return (line, runners.map { RepoRef(owner: $0.owner, repo: $0.repo) })
         }
+        for c in checked { report.lines.append(c.line); repos.formUnion(c.repos) }
         guard let token = Keychain.token() else { report.lines.append(ConnectionReport.noToken); return report }
         // Remembered and listed repos are checked too: without permanent runners, none may be found on a Mac.
-        for r in RepoMemory.merge(found: repos, remembered: RepoMemory.saved(in: .standard)).sorted(by: { $0.repo < $1.repo }) {
-            do { _ = try await github.runners(owner: r.owner, repo: r.repo, token: token); report.lines.append(ConnectionReport.repo(r.repo, error: nil)) }
-            catch { report.lines.append(ConnectionReport.repo(r.repo, error: error)) }
+        let github = self.github
+        report.lines += await Self.together(RepoMemory.merge(found: repos, remembered: RepoMemory.saved(in: .standard)).sorted { $0.repo < $1.repo }) { r in
+            do { _ = try await github.runners(owner: r.owner, repo: r.repo, token: token); return ConnectionReport.repo(r.repo, error: nil) }
+            catch { return ConnectionReport.repo(r.repo, error: error) }
         }
         if repos.isEmpty { report.lines.append(.init(ok: false, text: "No repos known yet, so the token could not be checked. List one under Hosts.")) }
         return report
@@ -305,13 +313,25 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
         return fallback
     }
 
-    /// The configured profiles that are running, each probed; a VM that does not answer is left out.
+    /// The configured profiles that are running, each probed at once; a VM that does not answer is left out.
     private static func vmSnapshots(_ hosts: HostService, _ h: HostSpec, vms: [String: VMInfo], profiles: [String]) async -> [(profile: String, snap: VMSnapshot)] {
-        var out: [(profile: String, snap: VMSnapshot)] = []
-        for p in profiles where vms[p]?.running == true {
-            if let s = try? await hosts.vmSnapshot(h, profile: p) { out.append((p, s)) }
+        await together(profiles.filter { vms[$0]?.running == true }) { p in
+            (try? await hosts.vmSnapshot(h, profile: p)).map { (profile: p, snap: $0) }
+        }.compactMap { $0 }
+    }
+
+    private static func native(_ hosts: HostService, _ h: HostSpec) async -> (snap: VMSnapshot?, failure: String?) {
+        do { return (try await hosts.nativeSnapshot(h), nil) } catch { return (nil, reason(error, fallback: "")) }
+    }
+
+    /// Runs `work` for every item at once and returns the results in the items' order.
+    static func together<T: Sendable, R: Sendable>(_ items: [T], _ work: @escaping @Sendable (T) async -> R) async -> [R] {
+        await withTaskGroup(of: (Int, R).self) { group in
+            for (i, item) in items.enumerated() { group.addTask { (i, await work(item)) } }
+            var out: [(Int, R)] = []
+            for await done in group { out.append(done) }
+            return out.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        return out
     }
 
     /// Names that two repos' runners share. Such a runner is shown, and found for Restart, with its repo after the name.

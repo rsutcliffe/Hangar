@@ -1,3 +1,4 @@
+import os
 import AppKit
 import Foundation
 import Observation
@@ -178,7 +179,9 @@ final class MonitorStore {
         var attempt = 0
         while true {
             do {
+                let began = ContinuousClock.now
                 let snap = try await backend.poll(config: config)
+                Logger(subsystem: "io.github.rsutcliffe.hangar", category: "poll").info("poll took \(String(describing: ContinuousClock.now - began), privacy: .public)")
                 errorMessage = snap.warnings.isEmpty ? nil : snap.warnings.joined(separator: "; ")
                 tokenExpiry = snap.tokenExpiry
             needsLocalNetwork = snap.needsLocalNetwork
