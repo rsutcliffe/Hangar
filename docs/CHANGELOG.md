@@ -4,6 +4,7 @@ Each release's notes are the section for its version below; `scripts/release.sh 
 
 ## Unreleased
 
+- iPhone and iPad: a bell switches on alerts for a failed job or a stalled runner. The Mac must be sharing with them.
 - Mac: Capacity shows the last 30 or 90 days, one bar a day. Counting starts from this release.
 - Mac: "Log" on a stalled or failed runner, and on a recent failure, shows the last 200 lines. Nothing is saved.
 - Mac: an optional menu bar item shows problems, running and queued jobs. Switch it on in Settings.

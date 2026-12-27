@@ -22,7 +22,7 @@ enum CloudSnapshot {
     private static let recordID = CKRecord.ID(recordName: "latest")
     private static let field = "snapshot"
 
-    private static func database() throws -> CKDatabase {
+    static func database() throws -> CKDatabase {
         guard let containerID else { throw CloudError.notBuiltForICloud }
         return CKContainer(identifier: containerID).privateCloudDatabase
     }

@@ -150,6 +150,15 @@ final class MonitorStore {
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
+    /// Tells the iPhone and iPad of a new failure or stall, under the same switch as the reading.
+    private func alertPhone(_ kind: AlertKind, job: Int, config: Config) {
+        guard config.shareWithPhone, recordHistory, CloudSnapshot.containerID != nil else { return }
+        Task {
+            do { try await CloudSnapshot.post(kind, id: "job-\(job)-\(kind.rawValue)") }
+            catch { shareError = error.localizedDescription; NSLog("Hangar: iCloud alert failed: %@", String(describing: error)) }
+        }
+    }
+
     /// Writes the reading for the iPhone and iPad app, failed polls included, so it never shows old good news as current.
     func shareWithPhone(config: Config) async {
         guard config.shareWithPhone, recordHistory, CloudSnapshot.containerID != nil else { return }
@@ -281,8 +290,12 @@ final class MonitorStore {
             if let p = runners.first(where: { $0.id == o.id }), p.job != nil, shown == nil, state != .restarting { memory.lastEnded[o.id] = now }
             if let j = shown {
                 let silent = Int(now.timeIntervalSince(j.lastOutputAt) / 60)
-                if state == .stalled { notifier.notify(.stalled, jobId: j.id, runner: o.id, job: j, silentMinutes: silent) }
-                if state == .failed, !memory.quietFailures.contains(j.id) { notifier.notify(.failed, jobId: j.id, runner: o.id, job: j, silentMinutes: 0) }
+                if state == .stalled, notifier.notify(.stalled, jobId: j.id, runner: o.id, job: j, silentMinutes: silent) {
+                    alertPhone(.stalled, job: j.id, config: config)
+                }
+                if state == .failed, !memory.quietFailures.contains(j.id), notifier.notify(.failed, jobId: j.id, runner: o.id, job: j, silentMinutes: 0) {
+                    alertPhone(.failed, job: j.id, config: config)
+                }
             }
             let stalled = runners.first { $0.id == o.id && $0.state == .stalled }?.job?.id
             recovered += NotificationIDs.recovered(runner: o.id, state: state, stalledJob: stalled, job: shown?.id)
@@ -311,7 +324,7 @@ final class MonitorStore {
             longHistory.record(at: now, running: out.filter { $0.job != nil && ($0.state == .running || $0.state == .stalled) }.count + snap.onDemand.filter(\.busy).count,
                                queueLength: queue.count, longestWait: longest)
             for f in Self.record(snap.onDemandFailures, into: &failures, now: now) {
-                notifier.notify(.failed, jobId: f.job.id, runner: f.set, job: f.job, silentMinutes: 0)
+                if notifier.notify(.failed, jobId: f.job.id, runner: f.set, job: f.job, silentMinutes: 0) { alertPhone(.failed, job: f.job.id, config: config) }
             }
             if Int(now.timeIntervalSince1970) / 60 % 5 == 0 || utilisation.hours.count <= 1 { utilisation.save(); longHistory.save(to: LongHistory.defaultURL()) }
         }

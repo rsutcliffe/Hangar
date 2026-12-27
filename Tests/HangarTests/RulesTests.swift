@@ -849,3 +849,10 @@ final class LongHistoryTests: XCTestCase {
     }
 }
 
+final class PhoneAlertTests: XCTestCase {
+    func testEachKindHasItsOwnZoneAndGeneralWords() {
+        XCTAssertEqual(AlertKind.allCases.map(\.zoneName), ["alerts-failed", "alerts-stalled"])
+        XCTAssertEqual(AlertKind.failed.body, "A job failed. Open Hangar for details.")
+    }
+}
+
