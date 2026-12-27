@@ -64,7 +64,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         c.title = "Runner did not come back"
         c.body = host.isEmpty ? "\(runner) is still offline after a restart." : "\(runner) on \(host) is still offline after a restart."
         c.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "restart-\(runner)-\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: NotificationIDs.restart(runner), content: c, trigger: nil))
     }
 
     /// One alert per confirmed outage; the tracker guarantees it is only called once per outage.
@@ -73,7 +73,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         let text = NotificationText.offline(runner: runner, host: host)
         let c = UNMutableNotificationContent()
         c.title = text.title; c.body = text.body; c.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "offline-\(runner)-\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: NotificationIDs.offline(runner), content: c, trigger: nil))
+    }
+
+    /// Takes back alerts whose problem has gone.
+    func remove(_ ids: [String]) {
+        if !ids.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids) }
     }
 
     /// Without this, macOS silently drops notifications while Hangar is the frontmost app.
@@ -98,8 +103,23 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         }
         c.sound = .default
         c.threadIdentifier = event.rawValue
-        let req = UNNotificationRequest(identifier: "\(jobId)-\(event.rawValue)-\(Int(Date().timeIntervalSince1970))", content: c, trigger: nil)
+        let req = UNNotificationRequest(identifier: NotificationIDs.job(jobId, event.rawValue), content: c, trigger: nil)
         UNUserNotificationCenter.current().add(req)
         return true
+    }
+}
+
+/// One identifier per thing reported, so a later alert replaces the earlier one and recovery can remove it.
+enum NotificationIDs {
+    static func offline(_ runner: String) -> String { "offline-\(runner)" }
+    static func restart(_ runner: String) -> String { "restart-\(runner)" }
+    static func job(_ id: Int, _ event: String) -> String { "job-\(id)-\(event)" }
+
+    /// The alerts to take back, given a runner's state now and the job it showed as stalled before.
+    static func recovered(runner: String, state: RunnerState, stalledJob: Int?, job: Int?) -> [String] {
+        var out: [String] = []
+        if [.running, .idle].contains(state) { out += [offline(runner), restart(runner)] }
+        if let stalledJob, state != .stalled || job != stalledJob { out.append(Self.job(stalledJob, "stalled")) }
+        return out
     }
 }

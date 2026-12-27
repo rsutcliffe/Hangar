@@ -142,9 +142,12 @@ struct PhoneSnapshot: Codable, Equatable, Sendable {
         var errorDescription: String? { "The Mac runs a newer Hangar. Update this app." }
     }
 
-    func encoded() throws -> Data { try JSONEncoder().encode(self) }
+    /// Compressed: a busy day's charts would otherwise near CloudKit's record limit.
+    func encoded() throws -> Data { try (JSONEncoder().encode(self) as NSData).compressed(using: .lzfse) as Data }
 
-    static func decode(_ data: Data) throws -> PhoneSnapshot {
+    static func decode(_ stored: Data) throws -> PhoneSnapshot {
+        // A Mac before 0.4.0 wrote plain JSON.
+        let data = stored.first == UInt8(ascii: "{") ? stored : try (stored as NSData).decompressed(using: .lzfse) as Data
         struct Versioned: Decodable { var version: Int }
         guard try JSONDecoder().decode(Versioned.self, from: data).version <= currentVersion else { throw ReadError.newer }
         return try JSONDecoder().decode(PhoneSnapshot.self, from: data)

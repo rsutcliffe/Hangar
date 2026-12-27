@@ -3090,7 +3090,7 @@ final class PauseRuleTests: XCTestCase {
         let until = Date(timeIntervalSince1970: 1_797_145_200)
         XCTAssertEqual(PauseRule.file([:]), "{\"hosts\":{}}\n")
         XCTAssertEqual(PauseRule.file(["mini": PauseEntry(until: until, now: true), "imac": PauseEntry(), "bad name": PauseEntry()]),
-                       "{\"hosts\":{\"imac\":{},\"mini\":{\"until\":\"\(until.formatted(.iso8601))\",\"now\":true}}}\n")
+                       "{\"hosts\":{\"imac\":{},\"mini\":{\"now\":true,\"until\":\"\(until.formatted(.iso8601))\"}}}\n")
         XCTAssertEqual(PauseRule.writeScript,
                        #"f="$HOME/.config/runner-orchestrator/paused.json"; t="$f.tmp.$$"; cat > "$t" && mv "$t" "$f""#)
     }
@@ -3384,3 +3384,27 @@ final class ReviewRoundTwoTests: XCTestCase {
         XCTAssertEqual(d.stringArray(forKey: RepoMemory.key), ["o/b"])
     }
 }
+
+final class LeftoverTests: XCTestCase {
+    func testAlertsAreTakenBackOnlyOnceTheProblemHasGone() {
+        XCTAssertEqual(NotificationIDs.recovered(runner: "a", state: .idle, stalledJob: nil, job: nil), ["offline-a", "restart-a"])
+        XCTAssertEqual(NotificationIDs.recovered(runner: "a", state: .offline, stalledJob: nil, job: nil), [])
+        XCTAssertEqual(NotificationIDs.recovered(runner: "a", state: .stalled, stalledJob: 7, job: 7), [])
+        XCTAssertEqual(NotificationIDs.recovered(runner: "a", state: .running, stalledJob: 7, job: 7), ["offline-a", "restart-a", "job-7-stalled"])
+    }
+
+    func testAWiderWindowFitsMoreCards() {
+        XCTAssertEqual(RunnerGrid.columns(width: 644), 3)
+        XCTAssertEqual(RunnerGrid.columns(width: 860), 4)
+        XCTAssertEqual(RunnerGrid.columns(width: 1280), 6)
+    }
+
+    func testTheReadingIsCompressedAndAnOldPlainOneStillOpens() throws {
+        let s = PhoneSnapshot(taken: Date(timeIntervalSince1970: 1_800_000_000), alerts: Array(repeating: "same line", count: 200))
+        let plain = try JSONEncoder().encode(s), stored = try s.encoded()
+        XCTAssertLessThan(stored.count, plain.count / 4)
+        XCTAssertEqual(try PhoneSnapshot.decode(stored), s)
+        XCTAssertEqual(try PhoneSnapshot.decode(plain), s)
+    }
+}
+

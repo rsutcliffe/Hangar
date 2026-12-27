@@ -116,14 +116,19 @@ enum PauseRule {
         }
     }
 
-    /// The file's content. Every name has passed `Config.isSafeName`, so none can break out of its quotes.
+    /// The file's content, with names that pass `Config.isSafeName`.
     static func file(_ pauses: [String: PauseEntry]) -> String {
-        let entries = pauses.keys.filter(Config.isSafeName).sorted().map { host -> String in
-            var fields: [String] = []
-            if let until = pauses[host]?.until { fields.append("\"until\":\"\(until.formatted(.iso8601))\"") }
-            if pauses[host]?.now == true { fields.append("\"now\":true") }
-            return "\"\(host)\":{\(fields.joined(separator: ","))}"
-        }
-        return "{\"hosts\":{\(entries.joined(separator: ","))}}\n"
+        struct Entry: Encodable { var until: Date?; var now: Bool? }
+        struct File: Encodable { var hosts: [String: Entry] }
+        let hosts = pauses.filter { Config.isSafeName($0.key) }.mapValues { Entry(until: $0.until, now: $0.now ? true : nil) }
+        return JSONFile.text(File(hosts: hosts))
+    }
+}
+
+/// The orchestrator's choice files: one line, keys in order, dates as ISO 8601.
+enum JSONFile {
+    static func text(_ value: some Encodable) -> String {
+        let e = JSONEncoder(); e.outputFormatting = .sortedKeys; e.dateEncodingStrategy = .iso8601
+        return String(decoding: (try? e.encode(value)) ?? Data(), as: UTF8.self) + "\n"
     }
 }

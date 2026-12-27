@@ -68,7 +68,7 @@ enum PriorityRule {
 
     /// The file's content: the project and when its turn ends, or an empty name to stop. `repo` has passed `choices`.
     static func file(repo: String?, now: Date) -> String {
-        guard let repo else { return "{\"repo\":\"\"}\n" }
-        return "{\"repo\":\"\(repo)\",\"until\":\"\(now.addingTimeInterval(duration).formatted(.iso8601))\"}\n"
+        struct File: Encodable { var repo: String; var until: Date? }
+        return JSONFile.text(File(repo: repo ?? "", until: repo.map { _ in now.addingTimeInterval(duration) }))
     }
 }

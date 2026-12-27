@@ -6,6 +6,7 @@ struct MonitorWindow: View {
     @Environment(\.openWindow) private var openWindow
     @State private var contentHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
+    @State private var width: CGFloat = RunnerGrid.minWidth
 
     var body: some View {
         // Scrolls only when the runners would not fit on screen; otherwise the window hugs its content. The footer (update
@@ -54,18 +55,23 @@ struct MonitorWindow: View {
                         } content: {
                             // A Grid (not a lazy one) so the cards in a row share the tallest card's height.
                             Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-                                ForEach(Array(store.runners.chunked(into: 3).enumerated()), id: \.offset) { _, row in
+                                let columns = RunnerGrid.columns(width: width)
+                                ForEach(Array(store.runners.chunked(into: columns).enumerated()), id: \.offset) { _, row in
                                     GridRow {
                                         ForEach(row) { r in
                                             RunnerCard(runner: r, now: ctx.date, dimmed: store.isStale(now: ctx.date),
                                                        onRestart: { store.restart(r.id) }, onDrain: { store.toggleDrain(r.id) })
                                         }
-                                        // Keep three equal columns when the last row is short.
-                                        ForEach(0..<(3 - row.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                                        // Keep equal columns when the last row is short.
+                                        ForEach(0..<(columns - row.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
                                     }
                                 }
                             }
                         }
+                    }
+                    if store.hiddenStale > 0 {
+                        Text(store.hiddenStale == 1 ? "1 runner offline for over a day is hidden." : "\(store.hiddenStale) runners offline for over a day are hidden.")
+                            .font(.system(size: 11)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if store.showWelcome {
                         HStack(alignment: .firstTextBaseline) {
@@ -105,7 +111,8 @@ struct MonitorWindow: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
         }
         .foregroundStyle(Theme.text)
-        .frame(width: 644)
+        .frame(minWidth: RunnerGrid.minWidth, idealWidth: RunnerGrid.minWidth, maxWidth: 1280)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background {
             ZStack {
                 Theme.windowShape.fill(Theme.glassFill)
@@ -161,6 +168,12 @@ struct MonitorWindow: View {
         // Sit level with the traffic lights, which live in the title bar area above the content.
         .offset(y: -22).padding(.bottom, -22)
     }
+}
+
+enum RunnerGrid {
+    static let minWidth: CGFloat = 644
+    /// Three cards at the narrowest width; another for each further card's width and gap.
+    static func columns(width: CGFloat) -> Int { max(3, Int((width - 28 + 10) / 208)) }
 }
 
 /// Clear, shadowed window with the title bar folded into the glass; traffic lights stay system-drawn.
