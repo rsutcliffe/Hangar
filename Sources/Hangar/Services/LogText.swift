@@ -6,7 +6,8 @@ enum LogText {
     /// The last lines, without terminal colour codes.
     static func tail(_ text: String, lines: Int = lines) -> String {
         let plain = text.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
-        let all = plain.split(separator: "\n", omittingEmptySubsequences: false).map { $0.hasSuffix("\r") ? $0.dropLast() : $0 }
+        // "\r\n" is one character to Swift, so it is made a plain newline before splitting.
+        let all = plain.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
         let kept = all.last?.isEmpty == true ? all.dropLast() : all[...]
         return kept.suffix(lines).joined(separator: "\n")
     }
