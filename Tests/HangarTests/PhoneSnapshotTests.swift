@@ -114,10 +114,13 @@ final class PhoneSnapshotTests: XCTestCase {
         var running = BackendSnapshot(runners: [], queue: []); running.onDemand = [runner(passed), runner(failed)]
         var after = BackendSnapshot(runners: [], queue: [])
         after.onDemandFailures = [OnDemandFailure(set: "web-plain", job: failed, failedAt: Date())]
-        let store = MonitorStore(backend: FakeBackend([.success(running), .success(after)]))
+        var answered = after; answered.jobOutcomes = [passed.id: true]
+        let store = MonitorStore(backend: FakeBackend([.success(running), .success(after), .success(answered)]))
         store.recordHistory = false
         let before = store.jobHistory.durations[passed.historyKey]?.count ?? 0, failedBefore = store.jobHistory.durations[failed.historyKey]?.count ?? 0
         await store.refresh()
+        await store.refresh()
+        XCTAssertEqual(store.jobHistory.durations[passed.historyKey]?.count ?? 0, before, "gone is not yet succeeded")
         await store.refresh()
         XCTAssertEqual(store.jobHistory.durations[passed.historyKey]?.count ?? 0, before + 1)
         XCTAssertEqual(store.jobHistory.durations[passed.historyKey]?.last ?? 0, 120, accuracy: 5)

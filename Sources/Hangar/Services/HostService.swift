@@ -155,13 +155,14 @@ actor HostService {
     ps_all=$(PSCMD)
     for d in "$HOME"/actions-runner*; do
       [ -f "$d/.runner" ] || continue
-      j=$(tr -d '\357\273\277\n' < "$d/.runner")
+      j=$(tr -d '\r\n' < "$d/.runner")
+      j=${j#"$(printf '\357\273\277')"}
       n=$(echo "$j" | grep -oE '"agentName": *"[^"]*"' | sed 's/.*: *"//;s/"$//')
       u=$(echo "$j" | grep -oE '"gitHubUrl": *"[^"]*"' | sed 's/.*: *"//;s/"$//')
       f=$(ls -t "$d"/_diag/Worker_*.log 2>/dev/null | head -1)
       m=none; if [ -n "$f" ]; then m=$(STATCMD "$f"); fi
-      if pgrep -f "$d/bin/Runner.Listener" >/dev/null; then l=1; else l=0; fi
       lp=$(pgrep -f "$d/bin/Runner.Listener" | head -1)
+      if [ -n "$lp" ]; then l=1; else l=0; fi
       t=none
       if [ -n "$lp" ]; then
         t=$(echo "$ps_all" | awk -v root="$lp" 'TREEAWK')
@@ -174,12 +175,14 @@ actor HostService {
     """#.replacingOccurrences(of: "TREEAWK", with: treeAwk)
 
     private static let vmScript = #"""
+    export LC_ALL=C
     head -1 /proc/stat; echo ---; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; echo ---; date +%s
     echo "H|$(hostname)"
     """# + "\n" + runnerLoop.replacingOccurrences(of: "STATCMD", with: "stat -c %Y")
         .replacingOccurrences(of: "PSCMD", with: "ps -eo pid=,ppid=,cputimes=")
 
     private static let nativeScript = #"""
+    export LC_ALL=C
     export PATH=$PATH:/usr/sbin:/sbin
     set -- "$HOME"/actions-runner*/.runner
     if [ ! -f "$1" ]; then echo NONE; exit 0; fi
@@ -314,9 +317,23 @@ actor HostService {
 
     /// Start or stop one runner's service. `dir` and `profile` come from discovery, never from the user.
     func setService(_ host: HostSpec, profile: String?, dir: String, running: Bool) async throws {
+        let svc = profile == nil ? "./svc.sh" : "sudo -n ./svc.sh"
+        try await service(host, profile: profile, dir: dir, script: "\(svc) \(running ? "start" : "stop")")
+    }
+
+    /// Stopping a service that is already stopped fails, and that must not keep it from starting.
+    static func restartScript(vm: Bool) -> String {
+        let svc = vm ? "sudo -n ./svc.sh" : "./svc.sh"
+        return "{ \(svc) stop || true; } && \(svc) start"
+    }
+
+    func restartRunner(_ host: HostSpec, profile: String?, dir: String) async throws {
+        try await service(host, profile: profile, dir: dir, script: Self.restartScript(vm: profile != nil))
+    }
+
+    private func service(_ host: HostSpec, profile: String?, dir: String, script: String) async throws {
         guard dir.hasPrefix("/"), Config.isSafePath(dir), profile.map(Config.isSafeName) ?? true else { throw ShellError.failed(2, "unsafe name") }
-        let verb = running ? "start" : "stop"
-        let inner = profile == nil ? "cd '\(dir)' && ./svc.sh \(verb)" : "cd '\(dir)' && sudo -n ./svc.sh \(verb)"
+        let inner = "cd '\(dir)' && \(script)"
         if let t = host.target {
             let cmd = profile.map { Self.remotePath + "colima ssh -p \($0) -- sh -c \"\(inner)\"" } ?? inner
             _ = try await ssh(t, cmd, timeout: 60)
@@ -325,10 +342,5 @@ actor HostService {
         } else {
             _ = try await Shell.run("/bin/sh", ["-c", inner], timeout: 60)
         }
-    }
-
-    func restartRunner(_ host: HostSpec, profile: String?, dir: String) async throws {
-        try await setService(host, profile: profile, dir: dir, running: false)
-        try await setService(host, profile: profile, dir: dir, running: true)
     }
 }

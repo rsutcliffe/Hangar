@@ -43,7 +43,12 @@ actor GitHubService {
 
     /// From the `GitHub-Authentication-Token-Expiration` header on the latest response; nil if the token has none.
     func tokenExpiry() -> Date? { expiry }
-    init(session: URLSession = .shared) { self.session = session }
+    /// Ephemeral, so replies about private repos are cached in memory only, never written to disk.
+    init(session: URLSession = URLSession(configuration: .ephemeral)) { self.session = session }
+
+    private var finished: [String: [Int: Bool]] = [:]
+    /// Whether each completed run in the last `jobs` read succeeded.
+    func outcomes(owner: String, repo: String) -> [Int: Bool] { finished["\(owner)/\(repo)"] ?? [:] }
 
     private func get(_ path: String, token: String) async throws -> Any {
         guard let url = URL(string: "https://api.github.com" + path) else { throw GitHubError.badURL }
@@ -142,6 +147,8 @@ actor GitHubService {
             known.formUnion(more.map(\.id))
             runs += more
         }
+        finished["\(owner)/\(repo)"] = Dictionary(runs.compactMap { r in
+            r.status == "completed" ? r.conclusion.map { (r.id, $0 == "success") } : nil }, uniquingKeysWith: { a, _ in a })
         let cached = queuedJobs["\(owner)/\(repo)"] ?? [:]
         var kept: [Int: (updated: Date, jobs: [GHJob])] = [:]
         var out: [GHJob] = []

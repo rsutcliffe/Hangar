@@ -12,11 +12,11 @@ private final class Child: @unchecked Sendable {
         if failure != nil { kill() }        // cancelled before it was running
     }
 
+    /// The reason is kept even when the child has already gone: a grandchild may still hold its pipes.
     func stop(_ reason: any Error) {
         let running = lock.withLock { () -> Bool in
-            if let process, !process.isRunning { return false }
             if stopped == nil { stopped = reason }
-            return process != nil
+            return process?.isRunning == true
         }
         if running { kill() }
     }
@@ -29,9 +29,6 @@ private final class Child: @unchecked Sendable {
         }
     }
 }
-
-/// What a pipe has sent, read on its own thread.
-private final class Output: @unchecked Sendable { var data = Data() }
 
 enum ShellError: Error, Equatable { case notFound(String), timedOut, failed(Int32, String) }
 
@@ -53,36 +50,49 @@ enum Shell {
                 let inPipe = Pipe()
                 p.standardInput = stdin == nil ? FileHandle.nullDevice : inPipe
                 do { try p.run() } catch { cont.resume(throwing: ShellError.notFound(path)); return }
-                if let stdin {
-                    // write(contentsOf:) throws on a broken pipe; the older write(_:) raises an exception that Swift cannot catch.
-                    try? inPipe.fileHandleForWriting.write(contentsOf: Data(stdin.utf8))
-                    try? inPipe.fileHandleForWriting.close()
-                }
+                // The timeout starts before anything that can block.
                 child.started(p)
                 let timer = DispatchWorkItem { child.stop(ShellError.timedOut) }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
-                // Drain both pipes before waiting so a chatty child cannot deadlock on a full pipe.
-                let data = Output(), errData = Output(), drained = DispatchGroup()
-                for (pipe, into) in [(out, data), (err, errData)] {
-                    DispatchQueue.global().async(group: drained) { into.data = pipe.fileHandleForReading.readDataToEndOfFile() }
+                if let stdin {
+                    // Written apart, so a child that does not read cannot hold up the timeout. A closed pipe is an error, not a signal.
+                    let input = inPipe.fileHandleForWriting
+                    _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    DispatchQueue.global().async {
+                        try? input.write(contentsOf: Data(stdin.utf8))
+                        try? input.close()
+                    }
                 }
-                // A grandchild can hold a pipe open after the child has gone: give up rather than wait for it.
-                if drained.wait(timeout: .now() + timeout + 4) == .timedOut {
-                    child.stop(ShellError.timedOut)
-                    timer.cancel()
-                    cont.resume(throwing: child.failure ?? ShellError.timedOut); return
-                }
-                p.waitUntilExit()
+                let read = drain([out.fileHandleForReading.fileDescriptor, err.fileHandleForReading.fileDescriptor]) { child.failure != nil }
+                p.waitUntilExit()          // a stopped child is killed within 2 s, so this reaps it
                 timer.cancel()
+                try? out.fileHandleForReading.close(); try? err.fileHandleForReading.close()
                 if let failure = child.failure { cont.resume(throwing: failure); return }
-                let text = String(decoding: data.data, as: UTF8.self)
+                let text = String(decoding: read[0], as: UTF8.self)
                 if p.terminationStatus == 0 { cont.resume(returning: text) }
-                else { cont.resume(throwing: ShellError.failed(p.terminationStatus, String(decoding: errData.data, as: UTF8.self))) }
+                else { cont.resume(throwing: ShellError.failed(p.terminationStatus, String(decoding: read[1], as: UTF8.self))) }
             }
         }
         } onCancel: {
             child.stop(CancellationError())
         }
+    }
+
+    /// Reads the pipes together, so a full one cannot stall the child, until they close or `giveUp` says to stop: a
+    /// grandchild can hold them open long after the child has gone.
+    private static func drain(_ fds: [Int32], giveUp: () -> Bool) -> [Data] {
+        var data = fds.map { _ in Data() }
+        var waiting = fds.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while waiting.contains(where: { $0.fd >= 0 }), !giveUp() {
+            guard poll(&waiting, nfds_t(waiting.count), 100) > 0 else { continue }
+            for i in waiting.indices where waiting[i].revents != 0 {
+                let n = Darwin.read(waiting[i].fd, &buffer, buffer.count)
+                if n > 0 { data[i].append(contentsOf: buffer[0..<n]) }
+                else if n == 0 || errno != EINTR { waiting[i].fd = -1 }         // poll skips a negative fd
+            }
+        }
+        return data
     }
 
     static func find(_ name: String) -> String? {

@@ -22,9 +22,10 @@ struct UpNextCard: View {
         job.onDemand && priority.map { job.repo.caseInsensitiveCompare($0) == .orderedSame } == true
     }
 
-    /// The favoured jobs first; otherwise the order they came in.
+    /// Jobs no runner can take first, so they cannot hide behind "+N more"; then the favoured; otherwise the order they came in.
     static func ordered(_ queue: [QueuedJob], priority: String?) -> [QueuedJob] {
-        queue.filter { isPriority($0, priority: priority) } + queue.filter { !isPriority($0, priority: priority) }
+        let rest = queue.filter { !$0.isStuck }
+        return queue.filter(\.isStuck) + rest.filter { isPriority($0, priority: priority) } + rest.filter { !isPriority($0, priority: priority) }
     }
 
     /// The extra line under a job when its runner situation is unusual.

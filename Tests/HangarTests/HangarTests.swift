@@ -1034,6 +1034,8 @@ final class GitHubClientTests: XCTestCase {
         XCTAssertTrue(StubURLProtocol.seen.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer test-token" })
         XCTAssertTrue(StubURLProtocol.seen.allSatisfy { !($0.url!.absoluteString.contains("test-token")) })
         XCTAssertTrue(StubURLProtocol.seen.allSatisfy { $0.cachePolicy == .reloadRevalidatingCacheData })
+        let outcomes = await gh.outcomes(owner: "example-org", repo: "widgets")
+        XCTAssertEqual(outcomes, [6: true])
     }
 
     func testStatusCodesMapToHelpfulErrors() async {
@@ -3305,5 +3307,72 @@ final class ReviewFixTests: XCTestCase {
         let result = await task.result
         XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+}
+
+final class ReviewRoundTwoTests: XCTestCase {
+    func testAVanishedJobCountsOnlyOnceGitHubSaysItSucceeded() {
+        let now = Date()
+        func job(_ id: Int, run: Int) -> ActiveJob {
+            ActiveJob(id: id, repo: "r", workflow: "w", runNumber: 1, branch: "main", totalSteps: 1, currentStep: 1,
+                      startedAt: now - 60, lastOutputAt: now, runId: run)
+        }
+        var p = PendingSuccesses()
+        for i in 1...4 { p.add(job(i, run: i * 10), runner: "a", now: now) }
+        XCTAssertEqual(p.resolve(jobs: [:], runs: [:], now: now), [], "gone is not done")
+        // 1 succeeded by its job record, 2 by its run, 3 was cancelled, 4 is unanswered.
+        XCTAssertEqual(p.resolve(jobs: [1: true, 3: false], runs: [20: true, 30: true], now: now).map { $0.seconds.rounded() }, [60, 60])
+        XCTAssertEqual(Set(p.items.keys), [4])
+        XCTAssertEqual(p.resolve(jobs: [:], runs: [:], now: now + 25 * 3600), [])
+        XCTAssertTrue(p.items.isEmpty)
+    }
+
+    func testStuckJobsSortAheadOfPriorityOnes() {
+        func q(_ id: Int, _ repo: String, stuck: Bool) -> QueuedJob {
+            QueuedJob(id: id, repo: repo, workflow: "w", branch: "main", runNumber: 1, arch: .arm64, queuedAt: Date(),
+                      eligible: stuck ? [] : nil, onDemand: !stuck)
+        }
+        let queue = [q(1, "a", stuck: false), q(2, "b", stuck: false), q(3, "c", stuck: true)]
+        XCTAssertEqual(UpNextCard.ordered(queue, priority: "b").map(\.id), [3, 2, 1])
+    }
+
+    func testRestartStartsAServiceThatWasAlreadyStopped() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-svc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let svc = dir.appendingPathComponent("svc.sh")
+        try "#!/bin/sh\n[ \"$1\" = stop ] && exit 1\necho started\n".write(to: svc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: svc.path)
+        let out = try await Shell.run("/bin/sh", ["-c", "cd '\(dir.path)' && \(HostService.restartScript(vm: false))"])
+        XCTAssertEqual(out, "started\n")
+    }
+
+    private func timesOut(_ script: String, stdin: String? = nil) async {
+        let start = Date()
+        do { _ = try await Shell.run("/bin/sh", ["-c", script], stdin: stdin, timeout: 1); XCTFail("expected a timeout") }
+        catch { XCTAssertEqual(error as? ShellError, .timedOut) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4)
+    }
+
+    func testTheTimeoutCoversAGrandchildHoldingThePipe() async { await timesOut("sleep 6 & echo hi") }
+
+    func testTheTimeoutCoversAChildThatNeverReadsItsInput() async {
+        await timesOut("exec sleep 6", stdin: String(repeating: "x", count: 1_000_000))
+    }
+
+    func testCancellingReturnsAtOnceWhenAGrandchildHoldsThePipe() async {
+        let start = Date()
+        let task = Task { try await Shell.run("/bin/sh", ["-c", "sleep 6 & echo hi"], timeout: 20) }
+        try? await Task.sleep(for: .milliseconds(300))
+        task.cancel()
+        _ = await task.result
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+    }
+
+    func testForgettingARepoIgnoresCapitals() {
+        let d = UserDefaults(suiteName: "hangar-forget-\(UUID().uuidString)")!
+        d.set(["o/App", "o/b"], forKey: RepoMemory.key)
+        RepoMemory.forget("O/app", in: d)
+        XCTAssertEqual(d.stringArray(forKey: RepoMemory.key), ["o/b"])
     }
 }

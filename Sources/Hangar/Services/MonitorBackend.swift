@@ -17,6 +17,9 @@ struct BackendSnapshot: Sendable {
     var onDemandFailures: [OnDemandFailure] = []
     /// The first failed step's name, for each failed job read this poll that has one.
     var failedSteps: [RunnerJobKey: String] = [:]
+    /// Whether each finished job read this poll, and each finished run GitHub listed, succeeded.
+    var jobOutcomes: [Int: Bool] = [:]
+    var runOutcomes: [Int: Bool] = [:]
     var runners: [RunnerObservation]
     var queue: [QueuedJob]
     /// Live runners the orchestrator started for single jobs; they have no folder on any host, so they come from GitHub's list.
@@ -187,25 +190,26 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
 
         let github = self.github
         // One repo the token cannot see is a warning for that repo; it must not stop every other card updating.
-        let (runners, jobs, repoWarnings) = try await withThrowingTaskGroup(of: ([GHRunner], [GHJob], String?).self) { group in
+        let (runners, jobs, runOutcomes, repoWarnings) = try await withThrowingTaskGroup(of: ([GHRunner], [GHJob], [Int: Bool], String?).self) { group in
             for r in repos {
                 group.addTask {
                     do {
                         let runners = try await github.runners(owner: r.owner, repo: r.repo, token: token)
                         let jobs = try await github.jobs(owner: r.owner, repo: r.repo, token: token,
                                                          busy: Set(runners.filter { $0.online && $0.busy }.map(\.name)))
-                        return (runners.map { var x = $0; x.repo = r.repo; return x }, jobs, nil)
+                        return (runners.map { var x = $0; x.repo = r.repo; return x }, jobs, await github.outcomes(owner: r.owner, repo: r.repo), nil)
                     } catch {
                         guard let w = Self.repoWarning(repo: r.repo, error: error) else { throw error }
-                        return ([], [], w)
+                        return ([], [], [:], w)
                     }
                 }
             }
-            var allR: [GHRunner] = [], allJ: [GHJob] = [], allW: [String] = []
-            for try await (rs, js, w) in group { allR += rs; allJ += js; if let w { allW.append(w) } }
-            return (allR, allJ, allW)
+            var allR: [GHRunner] = [], allJ: [GHJob] = [], allO: [Int: Bool] = [:], allW: [String] = []
+            for try await (rs, js, os, w) in group { allR += rs; allJ += js; allO.merge(os) { a, _ in a }; if let w { allW.append(w) } }
+            return (allR, allJ, allO, allW)
         }
         var snap = Self.assemble(machines: machines, runners: runners, jobs: jobs, now: Date(), hostOf: hostOf)
+        snap.runOutcomes = runOutcomes
         snap.orchestrator = orchestrator.state
         snap.orchestratorSeenOn = orchestrator.host
         snap.orchestratorOtherVersion = orchestrator.otherVersion
@@ -359,6 +363,7 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
         var snap = BackendSnapshot(runners: obs, queue: queue(from: jobs, runners: runners))
         snap.onDemandFailures = onDemandFailures(jobs: jobs, now: now)
         snap.failedSteps = failedSteps(jobs: jobs)
+        snap.jobOutcomes = Dictionary(jobs.compactMap { j in j.conclusion.map { (j.id, $0 == "success") } }, uniquingKeysWith: { a, _ in a })
         snap.onDemand = onDemandRunners(runners: runners, jobs: jobs, known: Set(machines.flatMap { $0.snap.runners }.map { "\($0.repo)/\($0.name)" }), hostOf: hostOf)
         return snap
     }
@@ -416,7 +421,7 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
                          totalSteps: j.steps.count, currentStep: min(current, max(j.steps.count, 1)),
                          startedAt: started, lastOutputAt: max(lastOutput ?? started, started),     // a log older than the job is the previous job's
                          failedStep: j.conclusion == "failure" ? (failedStep ?? current) : nil, exitCode: nil,
-                         failedStepName: failed.flatMap { $0.name.isEmpty ? nil : $0.name }, url: GitHubLink.safe(j.htmlURL), jobName: j.name)
+                         failedStepName: failed.flatMap { $0.name.isEmpty ? nil : $0.name }, url: GitHubLink.safe(j.htmlURL), jobName: j.name, runId: j.runId)
     }
 
     static func queue(from jobs: [GHJob], runners: [GHRunner]? = nil) -> [QueuedJob] {

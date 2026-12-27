@@ -14,6 +14,7 @@ struct ReadingView: View {
     @State private var snapshot: PhoneSnapshot?
     @State private var error: String?
     @State private var loaded = false
+    @State private var reading: Task<Void, Never>?
     @Environment(\.scenePhase) private var phase
     @Environment(\.horizontalSizeClass) private var width
 
@@ -49,7 +50,16 @@ struct ReadingView: View {
         }
     }
 
+    /// One read at a time: a pull to refresh during a read waits for that one.
     private func load() async {
+        if let reading { return await reading.value }
+        let task = Task { await read() }
+        reading = task
+        await task.value
+        reading = nil
+    }
+
+    private func read() async {
         if let demo { snapshot = demo.snapshot(now: Date()); loaded = true; return }
         do {
             snapshot = try await CloudSnapshot.fetch()

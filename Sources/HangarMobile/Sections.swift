@@ -69,7 +69,7 @@ struct AttentionSection: View {
                 Rows(items: issues) { issue in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Image(systemName: issue.critical ? "exclamationmark.triangle.fill" : "exclamationmark.circle.fill")
-                            .foregroundStyle(issue.warning == true ? Theme.warn : Theme.problem).accessibilityLabel(issue.critical ? "Critical" : "Warning")
+                            .foregroundStyle(issue.warning == true ? Theme.warn : Theme.problem).accessibilityLabel(issue.warning == true ? "Warning" : issue.critical ? "Critical" : "Problem")
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: issue.title).font(.headline)
                             if !issue.body.isEmpty { Text(verbatim: issue.body).font(.subheadline) }
