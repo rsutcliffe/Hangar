@@ -82,6 +82,7 @@ final class MonitorStore {
     private var calmSince: [String: Date] = [:]            // host -> when its memory last became normal
     private var staleHeld: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "heldRunners") ?? [])
     private(set) var utilisation = UtilisationLog.load()
+    private(set) var longHistory = LongHistory.load()
     var recordHistory = true
     private var pollTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
@@ -94,6 +95,7 @@ final class MonitorStore {
     func flushHistory(to url: URL? = UtilisationLog.defaultURL(), failuresTo failuresURL: URL? = FailureLog.defaultURL()) {
         guard recordHistory else { return }
         utilisation.save(to: url)
+        longHistory.save(to: LongHistory.beside(url))
         failures.save(to: failuresURL)
     }
 
@@ -306,10 +308,12 @@ final class MonitorStore {
                                queueLength: queue.count, longestWait: longest,
                                longestWaitJob: queue.min { $0.queuedAt < $1.queuedAt }.map { "\($0.repo) · \($0.workflow) / \($0.job)" },
                                onDemand: UtilisationLog.onDemandKeys(snap.onDemand))
+            longHistory.record(at: now, running: out.filter { $0.job != nil && ($0.state == .running || $0.state == .stalled) }.count + snap.onDemand.filter(\.busy).count,
+                               queueLength: queue.count, longestWait: longest)
             for f in Self.record(snap.onDemandFailures, into: &failures, now: now) {
                 notifier.notify(.failed, jobId: f.job.id, runner: f.set, job: f.job, silentMinutes: 0)
             }
-            if Int(now.timeIntervalSince1970) / 60 % 5 == 0 || utilisation.hours.count <= 1 { utilisation.save() }
+            if Int(now.timeIntervalSince1970) / 60 % 5 == 0 || utilisation.hours.count <= 1 { utilisation.save(); longHistory.save(to: LongHistory.defaultURL()) }
         }
         if recordHistory {                                       // written when they change, not on every poll
             if savedJobHistory != jobHistory { jobHistory.save(); savedJobHistory = jobHistory }
@@ -379,6 +383,7 @@ final class MonitorStore {
     /// Demo only: seed a day of readings so the Capacity window has something to show.
     func loadDemoHistory() {
         utilisation = UtilisationLog.demo(now: Date())
+        longHistory = LongHistory.demo(now: Date())
         failures = FailureLog.demo(now: Date())
         jobHistory.durations[JobHistory.key(repo: "api-server", workflow: "build", job: "")] = [300, 290, 310, 305, 295, 300]
         jobHistory.streaks[JobHistory.streakKey(runner: "arm-02", jobKey: JobHistory.key(repo: "web", workflow: "test", job: ""))] = 3
