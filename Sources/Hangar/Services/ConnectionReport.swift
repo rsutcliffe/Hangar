@@ -9,7 +9,8 @@ struct ConnectionReport: Equatable, Sendable {
 
     static func host(_ label: String, error: String?, runners: Int) -> Line {
         if let error { return Line(ok: false, text: "\(label): unreachable (\(error)). Check SSH key login and that the host is awake.") }
-        return runners == 0 ? Line(ok: false, text: "\(label): reachable, but no runners found in ~/actions-runner*.")
+        // No permanent runners is normal: the orchestrator starts runners per job, and they have no folder.
+        return runners == 0 ? Line(ok: true, text: "\(label): reachable, no permanent runners.")
                             : Line(ok: true, text: "\(label): reachable, \(runners) runner\(runners == 1 ? "" : "s") found.")
     }
 
