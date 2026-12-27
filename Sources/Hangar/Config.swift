@@ -10,6 +10,7 @@ struct Config: Equatable, Sendable {
         static let checkUpdates = "checkUpdates"
         static let protectJobs = "protectJobs"
         static let shareWithPhone = "shareWithPhone"
+        static let menuBar = "showInMenuBar"
         static let quietStart = "quietStart"
         static let quietEnd = "quietEnd"
         static let stallMinutes = "stallMinutes"

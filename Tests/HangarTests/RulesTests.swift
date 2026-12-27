@@ -796,3 +796,12 @@ final class SectionSummaryTests: XCTestCase {
                        ["collapsed.orchestrator", "collapsed.onDemand", "collapsed.upNext", "collapsed.throughput", "collapsed.runners"])
     }
 }
+
+final class MenuBarTests: XCTestCase {
+    func testTheMenuNamesTheProblemsThenTheWork() {
+        XCTAssertEqual(MenuBarSummary.title(problems: 0), "No problems")
+        XCTAssertEqual(MenuBarSummary.title(problems: 2), "2 problems")
+        XCTAssertEqual(MenuBarSummary.lines(runners: [], outages: [], queued: 3, stuck: 1, onDemandBusy: 2), ["2 running · 3 queued · 1 stuck"])
+    }
+}
+

@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(Config.Key.stallMinutes) private var stallMinutes = 10
     @AppStorage(Config.Key.pollSeconds) private var pollSeconds = 15
     @State private var token = ""
+    @AppStorage(Config.Key.menuBar) private var menuBar = false
     @State private var hasToken = Keychain.token() != nil
     @State private var loginItem = LoginItemModel()
     @State private var badgeAllowed = true
@@ -65,6 +66,7 @@ struct SettingsView: View {
                         Button("Open Login Items") { loginItem.openSettings() }.controlSize(.small)
                     }
                 }
+                Toggle("Show Hangar in the menu bar", isOn: $menuBar)
                 Toggle("Tell me when a new Hangar release is available", isOn: $checkUpdates)
                 Toggle("Protect running jobs when a Mac is low on memory", isOn: $protectJobs)
                 if protectJobs {

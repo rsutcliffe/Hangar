@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct HangarApp: App {
     @State private var store: MonitorStore
+    @AppStorage(Config.Key.menuBar) private var menuBar = false
 
     init() {
         let args = CommandLine.arguments
@@ -26,7 +27,7 @@ struct HangarApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Hangar") {
+        WindowGroup("Hangar", id: "main") {
             MonitorWindow(store: store)
         }
         .windowStyle(.hiddenTitleBar)
@@ -45,6 +46,7 @@ struct HangarApp: App {
         }
         .windowResizability(.contentSize)
         Settings { SettingsView(store: store) }
+        MenuBarExtra(isInserted: $menuBar) { MenuBarMenu(store: store) } label: { MenuBarLabel(store: store) }
     }
 }
 
