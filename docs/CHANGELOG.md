@@ -4,6 +4,7 @@ Each release's notes are the section for its version below; `scripts/release.sh 
 
 ## Unreleased
 
+- Mac: "Log" on a stalled or failed runner, and on a recent failure, shows the last 200 lines. Nothing is saved.
 - Mac: an optional menu bar item shows problems, running and queued jobs. Switch it on in Settings.
 - Mac: each poll is quicker: Macs, VMs and job lists are read at the same time.
 - Mac: an alert is removed from Notification Centre once the runner recovers.

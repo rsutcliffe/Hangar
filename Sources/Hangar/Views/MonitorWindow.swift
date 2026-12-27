@@ -60,7 +60,8 @@ struct MonitorWindow: View {
                                     GridRow {
                                         ForEach(row) { r in
                                             RunnerCard(runner: r, now: ctx.date, dimmed: store.isStale(now: ctx.date),
-                                                       onRestart: { store.restart(r.id) }, onDrain: { store.toggleDrain(r.id) })
+                                                       onRestart: { store.restart(r.id) }, onDrain: { store.toggleDrain(r.id) },
+                                                       loadLog: { try await store.log(for: r) })
                                         }
                                         // Keep equal columns when the last row is short.
                                         ForEach(0..<(columns - row.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }

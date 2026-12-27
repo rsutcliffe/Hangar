@@ -159,6 +159,8 @@ final class FakeBackend: MonitorBackend, @unchecked Sendable {
     }
     func restart(_ id: String, config: Config) async throws {}
     func setRunnerService(_ id: String, running: Bool, config: Config) async throws {}
+    func jobLog(_ ref: JobRef) async throws -> String { "" }
+    func runnerLog(_ id: String) async throws -> String { "" }
     func diagnose(config: Config) async -> ConnectionReport { ConnectionReport() }
     nonisolated(unsafe) var written: [String?] = []
     nonisolated(unsafe) var writeError: Error?

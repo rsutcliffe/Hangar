@@ -54,6 +54,8 @@ struct BackendSnapshot: Sendable {
 protocol MonitorBackend: Sendable {
     func poll(config: Config) async throws -> BackendSnapshot
     func restart(_ id: String, config: Config) async throws
+    func jobLog(_ ref: JobRef) async throws -> String
+    func runnerLog(_ id: String) async throws -> String
     func setRunnerService(_ id: String, running: Bool, config: Config) async throws
     func diagnose(config: Config) async -> ConnectionReport
     /// Writes the choice on the Mac the orchestrator's state came from; nil stops it.
@@ -253,6 +255,16 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
     private func place(_ id: String) throws -> Place {
         guard let p = lock.withLock({ located[id] }) else { throw ShellError.failed(2, "Runner \(id) not found on any host") }
         return p
+    }
+
+    func jobLog(_ ref: JobRef) async throws -> String {
+        guard let token = Keychain.token() else { throw GitHubError.noToken }
+        return try await github.jobLog(ref, token: token)
+    }
+
+    func runnerLog(_ id: String) async throws -> String {
+        let p = try place(id)
+        return try await hosts.workerLog(p.host, profile: p.profile, dir: p.dir)
     }
 
     func restart(_ id: String, config: Config) async throws {

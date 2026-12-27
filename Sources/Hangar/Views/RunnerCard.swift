@@ -6,6 +6,8 @@ struct RunnerCard: View {
     var dimmed = false
     var onRestart: () -> Void
     var onDrain: () -> Void
+    var loadLog: (@MainActor () async throws -> String)? = nil
+    @State private var showLog = false
 
     @State private var confirmRestart = false
     /// Restarting a healthy running job ends it, so that case asks first. A stalled or failed job is what Restart is for.
@@ -81,12 +83,17 @@ struct RunnerCard: View {
                         .accessibilityLabel("\(runner.draining || s == .paused ? "Resume" : "Drain") \(runner.id)")
                 }
                 .disabled(busy).opacity(busy ? 0.45 : 1)
+                if s.isProblem, loadLog != nil {
+                    Button { showLog = true } label: { Text("Log").font(.system(size: 12)) }.buttonStyle(.glass)
+                        .accessibilityLabel("View log for \(runner.id)")
+                }
             }
             .buttonBorderShape(.capsule).controlSize(.small)
             .confirmationDialog("End the job running on \(runner.id)?", isPresented: $confirmRestart, titleVisibility: .visible) {
                 Button("Restart and end the job", role: .destructive, action: onRestart)
             } message: { Text("Restarting stops the runner, and GitHub fails the job it is running. Drain lets the job finish first.") }
         }
+        .sheet(isPresented: $showLog) { if let loadLog { LogSheet(title: "\(runner.id) · \(runner.job?.title ?? "")", load: loadLog) } }
         .padding(.vertical, 18).padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)     // fill the row, so cards in a row match
         .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius))

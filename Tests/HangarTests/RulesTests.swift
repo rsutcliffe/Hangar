@@ -805,3 +805,21 @@ final class MenuBarTests: XCTestCase {
     }
 }
 
+final class LogTests: XCTestCase {
+    func testTheEndOfALogLosesColourCodesAndCarriageReturns() {
+        XCTAssertEqual(LogText.tail("a\r\n\u{1B}[31mb\u{1B}[0m\r\nc\n", lines: 2), "b\nc")
+    }
+
+    func testAJobPageNamesItsRepoAndJob() {
+        let ref = JobRef(URL(string: "https://github.com/example-org/widgets/actions/runs/7/job/70"))
+        XCTAssertEqual(ref?.owner, "example-org"); XCTAssertEqual(ref?.repo, "widgets"); XCTAssertEqual(ref?.job, 70)
+        XCTAssertNil(JobRef(URL(string: "https://evil.example/example-org/widgets/actions/runs/7/job/70")))
+        XCTAssertNil(JobRef(URL(string: "https://github.com/example-org/widgets/actions/runs/7")))
+    }
+
+    func testTheWorkerLogCommandHasNothingForTheOuterShellToExpand() {
+        XCTAssertFalse(HostService.workerLogScript.contains("$"))
+        XCTAssertFalse(HostService.workerLogScript.contains("\""))
+    }
+}
+
