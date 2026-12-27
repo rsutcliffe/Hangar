@@ -1034,7 +1034,7 @@ final class GitHubClientTests: XCTestCase {
         // The token goes only in the Authorization header, never in the URL.
         XCTAssertTrue(StubURLProtocol.seen.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer test-token" })
         XCTAssertTrue(StubURLProtocol.seen.allSatisfy { !($0.url!.absoluteString.contains("test-token")) })
-        XCTAssertTrue(StubURLProtocol.seen.allSatisfy { $0.cachePolicy == .reloadRevalidatingCacheData })
+        XCTAssertTrue(StubURLProtocol.seen.allSatisfy { $0.cachePolicy == .reloadIgnoringLocalCacheData })
         let outcomes = await gh.outcomes(owner: "example-org", repo: "widgets")
         XCTAssertEqual(outcomes, [6: true])
     }
