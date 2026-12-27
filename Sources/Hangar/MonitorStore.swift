@@ -384,6 +384,14 @@ final class MonitorStore {
         jobHistory.streaks[JobHistory.streakKey(runner: "arm-02", jobKey: JobHistory.key(repo: "web", workflow: "test", job: ""))] = 3
     }
 
+    /// The log to show for a runner's card: a failed job's from GitHub when it has a link, else the runner's own.
+    func log(for runner: Runner) async throws -> String {
+        if runner.state == .failed, let ref = JobRef(runner.job?.url) { return try await backend.jobLog(ref) }
+        return try await backend.runnerLog(runner.id)
+    }
+
+    func jobLog(_ ref: JobRef) async throws -> String { try await backend.jobLog(ref) }
+
     func diagnose() async -> ConnectionReport { await backend.diagnose(config: Config.load()) }
 
     func dismissWelcome() { showWelcome = false; Welcome.dismiss() }

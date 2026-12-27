@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Last 24 hours of how busy each runner was and how long the queue got. Opened from Window > Capacity.
 struct CapacityView: View {
+    @State private var shownLog: ShownLog?
     var store: MonitorStore
 
     var body: some View {
@@ -122,6 +123,8 @@ struct CapacityView: View {
         }
     }
 
+    private struct ShownLog: Identifiable { var ref: JobRef; var title: String; var id: Int { ref.job } }
+
     /// The latest recorded failures with the step that failed; each row opens the job on GitHub.
     private var failuresSection: some View {
         let recent = store.failures.recent(8)
@@ -132,6 +135,7 @@ struct CapacityView: View {
                 Text("None recorded yet.").font(.system(size: 11)).foregroundStyle(Theme.muted)
             } else {
                 ForEach(recent) { f in
+                    HStack(spacing: 8) {
                     JobLink(url: f.url.flatMap(GitHubLink.safe)) {
                         HStack(spacing: 8) {
                             Text(Format.shortDateTime(f.at)).frame(width: 110, alignment: .leading).foregroundStyle(Theme.muted)
@@ -142,9 +146,15 @@ struct CapacityView: View {
                         }
                         .font(.system(size: 11)).monospacedDigit()
                     }
+                    if let ref = JobRef(f.url.flatMap(GitHubLink.safe)) {
+                        Button("Log") { shownLog = ShownLog(ref: ref, title: "\(f.runner) · \(f.title)") }
+                            .controlSize(.small).accessibilityLabel("View log for \(f.title)")
+                    }
+                    }
                 }
             }
         }
+        .sheet(item: $shownLog) { shown in LogSheet(title: shown.title) { try await store.jobLog(shown.ref) } }
     }
 
     /// Runners seen in the latest recorded hour or the one before it, and the rest. Judged from the history, not from the clock,

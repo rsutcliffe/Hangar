@@ -334,20 +334,28 @@ actor HostService {
         return "{ \(svc) stop || true; } && \(svc) start"
     }
 
+    /// No `$`: for a VM the line passes through the Mac's shell inside double quotes.
+    static let workerLogScript = "ls -t _diag/Worker_*.log | head -1 | xargs tail -n \(LogText.lines)"
+
+    func workerLog(_ host: HostSpec, profile: String?, dir: String) async throws -> String {
+        LogText.tail(try await service(host, profile: profile, dir: dir, script: Self.workerLogScript))
+    }
+
     func restartRunner(_ host: HostSpec, profile: String?, dir: String) async throws {
         try await service(host, profile: profile, dir: dir, script: Self.restartScript(vm: profile != nil))
     }
 
-    private func service(_ host: HostSpec, profile: String?, dir: String, script: String) async throws {
+    @discardableResult
+    private func service(_ host: HostSpec, profile: String?, dir: String, script: String) async throws -> String {
         guard dir.hasPrefix("/"), Config.isSafePath(dir), profile.map(Config.isSafeName) ?? true else { throw ShellError.failed(2, "unsafe name") }
         let inner = "cd '\(dir)' && \(script)"
         if let t = host.target {
             let cmd = profile.map { Self.remotePath + "colima ssh -p \($0) -- sh -c \"\(inner)\"" } ?? inner
-            _ = try await ssh(t, cmd, timeout: 60)
+            return try await ssh(t, cmd, timeout: 60)
         } else if let p = profile {
-            _ = try await Shell.run(colimaBin(), ["ssh", "-p", p, "--", "sh", "-c", inner], timeout: 60)
+            return try await Shell.run(colimaBin(), ["ssh", "-p", p, "--", "sh", "-c", inner], timeout: 60)
         } else {
-            _ = try await Shell.run("/bin/sh", ["-c", inner], timeout: 60)
+            return try await Shell.run("/bin/sh", ["-c", inner], timeout: 60)
         }
     }
 }

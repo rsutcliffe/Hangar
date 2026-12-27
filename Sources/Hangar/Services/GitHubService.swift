@@ -136,6 +136,27 @@ actor GitHubService {
         return (v, published)
     }
 
+    /// A finished job's log (needs Actions: read). GitHub answers with a redirect to a signed address elsewhere.
+    func jobLog(_ ref: JobRef, token: String) async throws -> String {
+        guard let url = URL(string: "https://api.github.com/repos/\(ref.owner)/\(ref.repo)/actions/jobs/\(ref.job)/logs") else { throw GitHubError.badURL }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await session.data(for: req, delegate: DropToken())
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw code == 401 ? GitHubError.unauthorized : GitHubError.http(code) }
+        return LogText.tail(String(decoding: data, as: UTF8.self))
+    }
+
+    /// The token is for api.github.com only, so it is not carried along a redirect.
+    final class DropToken: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            var next = request
+            if next.url?.host != "api.github.com" { next.setValue(nil, forHTTPHeaderField: "Authorization") }
+            return next
+        }
+    }
+
     /// Repo-level runners (needs Administration: read on the repo).
     func runners(owner: String, repo: String, token: String) async throws -> [GHRunner] {
         guard Config.isSafeName(owner), Config.isSafeName(repo) else { throw GitHubError.badURL }
