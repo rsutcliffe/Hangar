@@ -119,6 +119,16 @@ enum SnapshotParser {
         }
     }
 
+    /// Runner names from `ps -o command=`: an on-demand macOS runner has no container; its listener runs from a folder
+    /// named after it, `<name>/bin/Runner.Listener`.
+    static func nativeRunnerNames(fromPs out: String) -> [String] {
+        out.split(separator: "\n").compactMap { line in
+            guard let end = line.range(of: "/bin/Runner.Listener"),
+                  let name = line[..<end.lowerBound].split(separator: "/").last.map(String.init) else { return nil }
+            return OnDemandRunner.setName(of: name) == nil ? nil : name
+        }
+    }
+
     /// Running Colima profiles that can hold on-demand runners: `orchestrator`, plus `orchestrator2`, `orchestrator3`... for
     /// a Mac that runs more than one Docker daemon. Sorted so the order is stable between polls.
     static func orchestratorProfiles(in vms: [String: VMInfo]) -> [String] {
@@ -259,6 +269,15 @@ actor HostService {
         if let t = host.target { out = try? await ssh(t, Self.remotePath + cmd, timeout: 15) }
         else { out = try? await Shell.run("/bin/sh", ["-c", "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; " + cmd], timeout: 15) }
         return out.map(SnapshotParser.onDemandNames(fromDockerPs:)) ?? []
+    }
+
+    /// Runner names running straight on the host, outside any VM; empty on any failure.
+    func nativeRunnerNames(_ host: HostSpec) async -> [String] {
+        let cmd = "ps -Axww -o command="
+        let out: String?
+        if let t = host.target { out = try? await ssh(t, cmd, timeout: 15) }
+        else { out = try? await Shell.run("/bin/sh", ["-c", cmd], timeout: 15) }
+        return out.map(SnapshotParser.nativeRunnerNames(fromPs:)) ?? []
     }
 
     /// The orchestrator's state and config files, read in one command. The state is nil on any failure (most hosts do not

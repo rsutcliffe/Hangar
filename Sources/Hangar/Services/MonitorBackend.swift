@@ -151,10 +151,11 @@ final class LiveBackend: MonitorBackend, @unchecked Sendable {
                         warning = p.message; perm = p.needsLocalNetwork
                     }
                     if perm { self.lock.withLock { self.permissionHint = true } }
-                    // Only a running orchestrator VM can hold on-demand runners; skip the extra call otherwise.
-                    // A Mac with a second Docker daemon has `orchestrator2` as well.
+                    // On-demand runners are containers in a running orchestrator VM (a Mac with a second Docker daemon has
+                    // `orchestrator2` as well), or, for macOS jobs, processes on the Mac itself.
                     var here: [String: String] = [:]
                     await withTaskGroup(of: [String].self) { names in
+                        if reached { names.addTask { await hosts.nativeRunnerNames(h) } }
                         for p in SnapshotParser.orchestratorProfiles(in: vmsOrNil ?? [:]) { names.addTask { await hosts.onDemandNames(h, profile: p) } }
                         for await found in names { for n in found { here[n] = label } }
                     }

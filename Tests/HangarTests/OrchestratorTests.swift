@@ -84,6 +84,19 @@ final class OnDemandTests: XCTestCase {
         XCTAssertEqual(SnapshotParser.onDemandNames(fromDockerPs: ""), [])
     }
 
+    func testNativeRunnerProcessesNameTheOnDemandRunnersOnAMac() {
+        let out = """
+        /Users/a/orch-mac/work/hazardsafe-mac-1798472225668713000/bin/Runner.Listener run
+        /Users/a/orch-mac/work/hazardsafe-mac-1798472225668713000/bin/Runner.Worker spawnclient 150 153
+        /Users/a b/work/web-mac-1798472225668713001/bin/Runner.Listener run
+        /Users/a/actions-runner/bin/Runner.Listener run --startuptype service
+        grep Runner.Listener
+        """
+        XCTAssertEqual(SnapshotParser.nativeRunnerNames(fromPs: out),
+                       ["hazardsafe-mac-1798472225668713000", "web-mac-1798472225668713001"],
+                       "one per listener; a permanent runner's folder has no numeric suffix")
+    }
+
     func testEveryRunningOrchestratorVmIsReadForOnDemandRunners() {
         func vm(_ running: Bool) -> VMInfo { VMInfo(running: running, arch: .arm64, cpus: 4, memoryGB: 5) }
         let vms = ["default": vm(true), "orchestrator": vm(true), "orchestrator2": vm(true), "orchestrator3": vm(false),
