@@ -2,7 +2,7 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
-## Unreleased
+## 0.4.2
 
 - A Mac running a native macOS on-demand runner no longer reads Idle: Hangar now finds those runners as well as the ones in containers.
 
