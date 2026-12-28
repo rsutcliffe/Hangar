@@ -2,6 +2,10 @@
 
 Each release's notes are the section for its version below; `scripts/release.sh --publish` uses them as the GitHub release notes.
 
+## Unreleased
+
+- The app icon is the hangar drawing again; it is easier to read at small sizes.
+
 ## 0.4.0
 
 - iPhone and iPad: a bell switches on alerts for a failed job or a stalled runner. The Mac must be sharing with them.
